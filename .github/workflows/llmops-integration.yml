@@ -1,0 +1,65 @@
+name: LLMOps container acceptance
+
+# Deliberately separate from pull_request: DHI credentials are only used by an
+# operator's explicit dispatch, never by untrusted pull-request jobs.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  opc:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      LLMOPS_PROJECT_NAME: sovereignai-ci-${{ github.run_id }}-${{ github.run_attempt }}
+      LLMOPS_ENV_FILE: /tmp/sovereignai-${{ github.run_id }}-${{ github.run_attempt }}.env
+      LITELLM_PORT: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Authenticate to DHI
+        env:
+          DHI_USERNAME: ${{ secrets.DHI_USERNAME }}
+          DHI_TOKEN: ${{ secrets.DHI_TOKEN }}
+        run: |
+          : "${DHI_USERNAME:?Configure the DHI_USERNAME repository secret}"
+          : "${DHI_TOKEN:?Configure a read-only DHI_TOKEN repository secret}"
+          printf '%s' "$DHI_TOKEN" | docker login dhi.io --username "$DHI_USERNAME" --password-stdin
+      - name: Initialize private acceptance configuration
+        run: |
+          ./llmops/stack.sh init
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          for line in Path(os.environ['LLMOPS_ENV_FILE']).read_text().splitlines():
+              if '=' in line and not line.startswith('#'):
+                  name, value = line.split('=', 1)
+                  if value and any(word in name for word in ('KEY', 'PASSWORD', 'TOKEN')):
+                      print(f'::add-mask::{value}')
+          PY
+          ./llmops/stack.sh opc doctor
+      - name: Provision model and restart without inference egress
+        run: |
+          LLMOPS_ONLINE=1 ./llmops/stack.sh opc up -d --wait --wait-timeout 180
+          LLMOPS_ONLINE=1 ./llmops/stack.sh opc exec -T inference /usr/bin/ollama pull qwen2.5:0.5b
+          LLMOPS_ONLINE=1 ./llmops/stack.sh opc down
+          ./llmops/stack.sh opc up -d --wait --wait-timeout 180
+      - name: Verify authentication, inference, virtual keys, and backup recovery
+        run: |
+          ./llmops/stack.sh opc smoke
+          ./llmops/stack.sh opc backup "$RUNNER_TEMP/litellm.dump"
+          ./llmops/stack.sh opc restore-check "$RUNNER_TEMP/litellm.dump"
+      - name: Clean acceptance resources
+        if: always()
+        run: |
+          if [ -f "$LLMOPS_ENV_FILE" ]; then
+            LLMOPS_ONLINE=1 ./llmops/stack.sh opc down --volumes --remove-orphans
+          fi
+          docker logout dhi.io
+          rm -f "$LLMOPS_ENV_FILE" "$RUNNER_TEMP/litellm.dump"
