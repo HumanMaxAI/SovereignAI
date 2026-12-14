@@ -6,6 +6,14 @@ services:
       INFERENCE_API_BASE: http://inference:11434
       INFERENCE_API_KEY: unused-local-ollama
   inference:
+    restart: unless-stopped
+    user: "65532:65532"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 1024
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
     image: ${OLLAMA_IMAGE:?Load images.lock.env}
     command: [serve]
     environment:

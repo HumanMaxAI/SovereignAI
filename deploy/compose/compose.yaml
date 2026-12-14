@@ -126,16 +126,8 @@ services:
       options: {max-size: "10m", max-file: "3"}
 
   inference:
-    restart: unless-stopped
-    user: "65532:65532"
     networks:
       - inference
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
-    pids_limit: 1024
-    logging:
-      driver: json-file
-      options: {max-size: "10m", max-file: "3"}
 
 networks:
   gateway: {}
