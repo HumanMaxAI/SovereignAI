@@ -19,6 +19,13 @@ def reservation(devices):
     ]}}}
 
 
+def worker_settings(online):
+    settings = json.loads((DEPLOY / "vllm.worker.json").read_text())
+    if online:
+        settings["environment"].update(HF_HUB_OFFLINE="0", TRANSFORMERS_OFFLINE="0")
+    return settings
+
+
 def worker(model, entry, prefix, online):
     devices = entry["gpus"]
     deploy = reservation(devices)
@@ -30,11 +37,9 @@ def worker(model, entry, prefix, online):
     if entry["type"] in ("embedding", "rerank"):
         command += ["--runner", "pooling"]
     return {
-        "extends": {"file": str(DEPLOY / "vllm.worker.yaml"), "service": "worker"},
+        **worker_settings(online),
         "command": command,
         "networks": ["inference"] + (["provisioning"] if online else []),
-        "environment": {"HF_HUB_OFFLINE": str(int(not online)),
-                        "TRANSFORMERS_OFFLINE": str(int(not online))},
         "deploy": deploy,
     }
 
@@ -49,7 +54,7 @@ def render(profile, catalogue, online):
     devices = []
     if not opc:
         devices = list(catalogue.get("chat_gpus", ["0"]))
-        services["inference"] = {"deploy": reservation(devices)}
+        services["inference"] = {**worker_settings(online), "deploy": reservation(devices)}
     config = (ROOT / "llmops/routing/litellm/config.yaml").read_text()
     routes = []
     for name, entry in entries.items():
