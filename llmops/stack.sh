@@ -7,6 +7,7 @@ ENV_FILE=${LLMOPS_ENV_FILE:-"$DEPLOY/.env"}
 
 usage() {
     echo "Usage: $0 {init|init-db} | {opc|enterprise} <docker compose arguments>" >&2
+    echo "Operations: {opc|enterprise} {doctor|smoke|backup <file>|restore-check <file>}" >&2
     echo "Set LLMOPS_ONLINE=1 only while provisioning model artifacts." >&2
     exit 2
 }
@@ -65,14 +66,48 @@ if [ ! -f "$ENV_FILE" ]; then
     exit 1
 fi
 
-case "${LLMOPS_ONLINE:-0}" in
-    0) ;;
-    1)
-        set -- -f "$DEPLOY/compose.online.yaml" "$@"
-        ;;
+PROJECT=${LLMOPS_PROJECT_NAME:-"sovereignai-$MODE"}
+case "$PROJECT" in
+    ''|*[!a-z0-9_-]*|[-_]*) echo "Invalid LLMOPS_PROJECT_NAME." >&2; exit 2 ;;
+esac
+ONLINE=${LLMOPS_ONLINE:-0}
+case "$ONLINE" in
+    0|1) ;;
     *) echo "LLMOPS_ONLINE must be 0 or 1." >&2; exit 2 ;;
 esac
 # Explicit files make invocation independent of the working directory.
-exec docker compose --project-name "sovereignai-$MODE" \
-    --env-file "$DEPLOY/images.lock.env" --env-file "$ENV_FILE" \
-    -f "$DEPLOY/compose.yaml" -f "$DEPLOY/compose.$MODE.yaml" "$@"
+compose() {
+    if [ "$ONLINE" = 1 ]; then
+        set -- -f "$DEPLOY/compose.online.yaml" "$@"
+    fi
+    docker compose --project-name "$PROJECT" \
+        --env-file "$DEPLOY/images.lock.env" --env-file "$ENV_FILE" \
+        -f "$DEPLOY/compose.yaml" -f "$DEPLOY/compose.$MODE.yaml" "$@"
+}
+case "$1" in
+    backup|restore-check)
+        [ "$#" -eq 2 ] || usage
+        command -v python3 >/dev/null
+        exec python3 "$ROOT/llmops/scripts/database.py" "$1" "$MODE" "$2"
+        ;;
+    smoke)
+        [ "$#" -eq 1 ] || usage
+        compose exec -T litellm /opt/litellm/bin/python /etc/sovereignai/smoke.py
+        ;;
+    doctor)
+        [ "$#" -eq 1 ] || usage
+        if ! compose config --quiet >/dev/null 2>&1; then
+            echo "Compose configuration is invalid; check environment settings." >&2
+            exit 1
+        fi
+        if ! docker info >/dev/null 2>&1; then
+            echo "Docker engine is unavailable; start it and retry." >&2
+            exit 1
+        fi
+        echo "PASS: Compose configuration and Docker engine; project=$PROJECT profile=$MODE online=$ONLINE"
+        if [ "$MODE" = enterprise ]; then
+            echo "NVIDIA device access and GPU compatibility still require live serving validation."
+        fi
+        ;;
+    *) compose "$@" ;;
+esac

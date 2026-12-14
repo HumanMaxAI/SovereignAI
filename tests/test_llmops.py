@@ -82,6 +82,30 @@ class ComposeContracts(unittest.TestCase):
         self.env_file.write_text("VLLM_API_KEY=test-only-key\n")
         self.assertNotEqual(self.run_stack("opc", "config", "--quiet", check=False).returncode, 0)
 
+    def test_project_override_isolates_networks_and_volumes(self):
+        self.env["LLMOPS_PROJECT_NAME"] = "sovereignai-ci-42"
+        config = self.render("opc")
+        self.assertEqual(config["name"], "sovereignai-ci-42")
+        self.assertTrue(all(v["name"].startswith("sovereignai-ci-42_") for v in config["volumes"].values()))
+        self.assertTrue(all(v["name"].startswith("sovereignai-ci-42_") for v in config["networks"].values()))
+
+    def test_invalid_project_name_is_rejected(self):
+        self.env["LLMOPS_PROJECT_NAME"] = "Invalid/Name"
+        result = self.run_stack("opc", "config", "--quiet", check=False)
+        self.assertNotEqual(result.returncode, 0)
+
+    def test_doctor_reports_an_unavailable_daemon_without_credentials(self):
+        binary = Path(self.temp.name) / "docker"
+        binary.write_text('#!/bin/sh\nif [ "$1" = info ]; then exit 7; fi\nexit 0\n')
+        binary.chmod(0o755)
+        self.env["PATH"] = self.temp.name + os.pathsep + os.environ["PATH"]
+        result = self.run_stack("opc", "doctor", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Docker engine", result.stderr)
+        for line in self.env_file.read_text().splitlines():
+            if line.startswith("LITELLM_MASTER_KEY="):
+                self.assertNotIn(line.split("=", 1)[1], result.stdout + result.stderr)
+
     def test_database_is_private_and_migrations_gate_gateway_startup(self):
         for profile in ("opc", "enterprise"):
             with self.subTest(profile=profile):

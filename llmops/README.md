@@ -11,3 +11,5 @@ The Compose implementation runs LiteLLM and one inference backend together: CPU 
 Start with the [deployment guide](../deploy/compose/README.md). `stack.sh` assembles the Compose files; it runs no host inference process. `scripts/smoke.py` runs inside the gateway container to check authentication, routing, and a real model completion.
 
 Deployment topology belongs in `deploy/`; image selection follows [the image inventory](../deploy/compose/IMAGES.md).
+
+See [operator commands and CI](../docs/llmops-operations.md) for `doctor`, `smoke`, private database backups, restore rehearsals, and independent project names.

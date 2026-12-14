@@ -89,6 +89,8 @@ For air-gapped deployment, transfer pinned images and provisioned model volumes 
 
 ## Operations and verification
 
+Use `./llmops/stack.sh opc doctor` for a read-only preflight and `./llmops/stack.sh opc smoke` for the existing in-container acceptance probe. Python 3.12+ is required on the operator host for the new backup/restore orchestration commands. See [operator commands and CI](../../docs/llmops-operations.md) for isolated installations, verified backups, restore rehearsals, and automated checks.
+
 ### Database operation
 
 Generate an application key using the master key locally; keep the returned key private and use it for model calls instead of the administrator key:
