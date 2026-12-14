@@ -1,7 +1,7 @@
 # Provider-specific values are supplied by the selected Compose overlay.
 # https://docs.litellm.ai/docs/proxy/configs
 model_list:
-  - model_name: sovereign-chat
+  - model_name: os.environ/MODEL_NAME
     litellm_params:
       model: os.environ/INFERENCE_MODEL
       api_base: os.environ/INFERENCE_API_BASE

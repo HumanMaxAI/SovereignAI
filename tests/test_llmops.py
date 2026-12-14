@@ -26,6 +26,29 @@ class ComposeContracts(unittest.TestCase):
     def render(self, profile, online=False):
         return json.loads(self.run_stack(profile, "config", "--format", "json", online=online).stdout)
 
+    def test_reference_models_match_with_and_without_example_settings(self):
+        self.env.pop("OLLAMA_MODEL", None)
+        self.env.pop("VLLM_MODEL", None)
+        for defaults in ("example", "compose"):
+            with self.subTest(defaults=defaults):
+                opc = self.render("opc")["services"]
+                self.assertEqual(opc["inference"]["environment"]["OLLAMA_MODEL"], "qwen3.5:2b")
+                self.assertEqual(opc["litellm"]["environment"]["INFERENCE_MODEL"], "ollama_chat/qwen3.5:2b")
+                enterprise = self.render("enterprise")["services"]
+                self.assertEqual(enterprise["inference"]["command"][0], "Qwen/Qwen3.5-9B")
+            lines = self.env_file.read_text().splitlines(keepends=True)
+            self.env_file.write_text("".join(line for line in lines if not line.startswith(("OLLAMA_MODEL=", "VLLM_MODEL="))))
+
+    def test_custom_model_ids_are_public_and_route_to_the_same_backend_model(self):
+        self.env.update(OLLAMA_MODEL="qwen3.6:27b", VLLM_MODEL="Qwen/Qwen3.6-27B")
+        for profile, provider in (("opc", "ollama_chat"), ("enterprise", "openai")):
+            services = self.render(profile)["services"]
+            backend = services["inference"]
+            model = backend["environment"]["OLLAMA_MODEL"] if profile == "opc" else backend["command"][0]
+            gateway = services["litellm"]["environment"]
+            self.assertEqual(gateway["MODEL_NAME"], model)
+            self.assertEqual(gateway["INFERENCE_MODEL"], f"{provider}/{model}")
+
     def test_init_is_private_and_does_not_replace_credentials(self):
         original = self.env_file.read_bytes()
         self.assertEqual(self.env_file.stat().st_mode & 0o777, 0o600)

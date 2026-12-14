@@ -1,6 +1,7 @@
 """Exercise the acceptance probe against a local HTTP server, without model downloads."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 import threading
 import unittest
 from unittest.mock import patch
@@ -9,6 +10,11 @@ from llmops.scripts.smoke import verify, verify_database
 
 
 class SmokeProbeTests(unittest.TestCase):
+    def setUp(self):
+        env = patch.dict(os.environ, MODEL_NAME="qwen3.5:2b")
+        env.start()
+        self.addCleanup(env.stop)
+
     def serve(self, *, open_access=False, empty_completion=False, invalid_key_error=None):
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *args):
@@ -26,10 +32,13 @@ class SmokeProbeTests(unittest.TestCase):
                     return
                 self.send_response(200)
                 self.end_headers()
-                self.wfile.write(json.dumps({"data": [{"id": "sovereign-chat"}]}).encode())
+                self.wfile.write(json.dumps({"data": [{"id": "qwen3.5:2b"}]}).encode())
 
             def do_POST(self):
-                self.rfile.read(int(self.headers["Content-Length"]))
+                payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if payload["model"] != "qwen3.5:2b":
+                    self.send_error(400)
+                    return
                 self.send_response(200)
                 self.end_headers()
                 self.wfile.write(json.dumps({"choices": [] if empty_completion else [
@@ -73,5 +82,6 @@ class SmokeProbeTests(unittest.TestCase):
         ]) as request, patch("llmops.scripts.smoke.verify", side_effect=RuntimeError("inference failed")):
             with self.assertRaisesRegex(RuntimeError, "inference failed"):
                 verify_database("http://gateway", "test-key")
+            self.assertEqual(request.call_args_list[1].args[3]["models"], ["qwen3.5:2b"])
             self.assertEqual(request.call_args.args[1], "/key/delete")
             self.assertEqual(request.call_args.args[3], {"keys": ["sk-temporary"]})

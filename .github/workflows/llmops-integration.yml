@@ -47,7 +47,7 @@ jobs:
       - name: Provision model and restart without inference egress
         run: |
           LLMOPS_ONLINE=1 ./llmops/stack.sh opc up -d --wait --wait-timeout 180
-          LLMOPS_ONLINE=1 ./llmops/stack.sh opc exec -T inference /usr/bin/ollama pull qwen2.5:0.5b
+          LLMOPS_ONLINE=1 ./llmops/stack.sh opc exec -T inference /usr/bin/ollama pull qwen3.5:2b
           LLMOPS_ONLINE=1 ./llmops/stack.sh opc down
           ./llmops/stack.sh opc up -d --wait --wait-timeout 180
       - name: Verify authentication, inference, virtual keys, and backup recovery

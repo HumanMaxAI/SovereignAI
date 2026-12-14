@@ -28,12 +28,12 @@ def verify(base, key):
     if status != 200:
         raise RuntimeError(f"Authenticated model listing failed (HTTP {status}).")
     models = json.loads(body)
-    if "sovereign-chat" not in {model["id"] for model in models["data"]}:
-        raise RuntimeError("Missing sovereign-chat model alias.")
+    if os.environ["MODEL_NAME"] not in {model["id"] for model in models["data"]}:
+        raise RuntimeError("Configured model missing from gateway.")
     status, body = request(base, "/v1/chat/completions", key, {
-        "model": "sovereign-chat",
+        "model": os.environ["MODEL_NAME"],
         "messages": [{"role": "user", "content": "Say hello in one word."}],
-        "max_tokens": 16,
+        "max_tokens": 256,
         "stream": False,
     })
     if status != 200:
@@ -48,7 +48,7 @@ def verify_database(base, key):
     if status != 200 or json.loads(body).get("db") != "connected":
         raise RuntimeError("LiteLLM database is not connected.")
     status, body = request(base, "/key/generate", key, {
-        "models": ["sovereign-chat"], "duration": "5m", "key_alias": "llmops-smoke"
+        "models": [os.environ["MODEL_NAME"]], "duration": "5m", "key_alias": "llmops-smoke"
     })
     if status != 200:
         raise RuntimeError(f"Database-backed key creation failed (HTTP {status}).")
