@@ -71,7 +71,10 @@ class ComposeContracts(unittest.TestCase):
             with self.subTest(profile=profile):
                 config = self.render(profile)
                 services = config["services"]
-                self.assertEqual(set(services), {"inference", "litellm", "postgres", "postgres-init", "litellm-migrate"})
+                expected = {"inference", "litellm", "postgres", "postgres-init", "litellm-migrate"}
+                if profile == "enterprise":
+                    expected.update({"inference-reasoning", "inference-embedding", "inference-reranking"})
+                self.assertEqual(set(services), expected)
                 self.assertNotIn("ports", services["inference"])
                 self.assertEqual(services["litellm"]["ports"][0]["host_ip"], "127.0.0.1")
                 self.assertTrue(config["networks"]["inference"]["internal"])
@@ -100,6 +103,46 @@ class ComposeContracts(unittest.TestCase):
         self.assertNotIn("deploy", opc["inference"])
         devices = enterprise["inference"]["deploy"]["resources"]["reservations"]["devices"]
         self.assertEqual(devices[0]["capabilities"], ["gpu"])
+
+    def test_catalogue_workers_and_routes(self):
+        opc = self.render("opc")
+        gateway = opc["services"]["litellm"]["environment"]
+        self.assertEqual(gateway["EMBEDDING_ROUTE"], "ollama/qwen3-embedding:0.6b")
+        self.assertEqual(gateway["REASONING_ROUTE"], "ollama_chat/qwen3.5:4b")
+        self.assertNotIn("RERANKING_ROUTE", gateway)
+        self.assertEqual(opc["configs"]["routes"]["content"].count("http://inference:11434"), 2)
+        self.env["VLLM_EMBEDDING_MODEL"] = "custom/embed"
+        for online in (True, False):
+            config = self.render("enterprise", online)
+            services = config["services"]
+            gateway = services["litellm"]
+            self.assertEqual(gateway["environment"]["EMBEDDING_ROUTE"], "openai/custom/embed")
+            self.assertTrue(gateway["environment"]["RERANKING_ROUTE"].startswith("hosted_vllm/"))
+            for index, name in enumerate(("reasoning", "embedding", "reranking"), 1):
+                service = "inference-" + name
+                worker = services[service]
+                self.assertNotIn("ports", worker)
+                self.assertEqual(set(worker["networks"]), {"inference", "provisioning"} if online else {"inference"})
+                self.assertEqual(worker["environment"]["HF_HUB_OFFLINE"], str(int(not online)))
+                self.assertEqual(worker["command"][0], gateway["environment"][name.upper() + "_MODEL"])
+                self.assertEqual("pooling" in worker["command"], name != "reasoning")
+                self.assertEqual(gateway["depends_on"][service]["condition"], "service_healthy")
+                devices = worker["deploy"]["resources"]["reservations"]["devices"]
+                self.assertEqual(devices[0]["device_ids"], [str(index)])
+                self.assertIn("http://" + service + ":8000", config["configs"]["routes"]["content"])
+
+    def test_custom_catalogue_removal_and_gpu_collision(self):
+        path = Path(self.temp.name) / "models.json"
+        self.env["LLMOPS_CATALOGUE"] = str(path)
+        path.write_text('{"opc": {}, "enterprise": {}}')
+        self.assertNotIn("inference-embedding", self.render("enterprise")["services"])
+        self.assertEqual(self.render("opc")["services"]["litellm"]["environment"]["EXTRA_ROUTES"], "")
+        entry = {"model": "custom/id", "type": "embedding", "gpus": ["0"]}
+        path.write_text(json.dumps({"enterprise": {"custom": entry}}))
+        self.assertNotEqual(self.run_stack("enterprise", "config", "--quiet", check=False).returncode, 0)
+        entry["gpus"] = ["2", "3"]
+        path.write_text(json.dumps({"enterprise": {"custom": entry}}))
+        self.assertIn("inference-custom", self.render("enterprise")["services"])
 
     def test_missing_master_key_fails_closed(self):
         self.env_file.write_text("VLLM_API_KEY=test-only-key\n")

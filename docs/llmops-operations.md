@@ -9,7 +9,7 @@ The existing Compose profiles now expose operator commands through `llmops/stack
 ./llmops/stack.sh opc smoke
 ```
 
-`doctor` validates the merged Compose configuration and checks that Docker responds, without rendering credentials, pulling images, or starting services. It does not prove registry access, model availability, capacity, GPU compatibility, or service readiness. `smoke` requires running services and a provisioned model; it checks authentication, actual inference, DB readiness, and a temporary virtual-key lifecycle. Replace `opc` with `enterprise` for the vLLM profile.
+`doctor` validates the merged Compose configuration and checks that Docker responds, without rendering credentials, pulling images, or starting services. It does not prove registry access, model availability, capacity, GPU compatibility, or service readiness. `smoke` requires running services and all configured models provisioned; it checks authentication, actual inference, DB readiness, and a temporary virtual-key lifecycle. Replace `opc` with `enterprise` for the vLLM profile.
 
 ## Independent installations
 
@@ -45,7 +45,7 @@ This is a restore rehearsal, not a live recovery command. A valid archive/catalo
 
 The **LLMOps checks** workflow runs the complete unittest suite, real Compose configuration checks, Python compilation, and shell syntax checks on PRs and pushes to `main`, for Python 3.12 and 3.13. It needs no registry credentials, downloads no model, and starts no workload. Official checkout/setup actions are pinned by commit SHA and use read-only repository permissions.
 
-The separate **LLMOps container acceptance** workflow is manual (`workflow_dispatch`). An operator must configure repository secrets `DHI_USERNAME` and a read-only `DHI_TOKEN`, then dispatch a trusted revision. It runs on a fresh Ubuntu runner, generates isolated credentials and a unique project, provisions the small OPC model, removes inference download connectivity, runs the live smoke check, and rehearses backup/restore. Cleanup removes that test project's volumes and temporary files. It does not deploy to an operator's existing installation.
+The separate **LLMOps container acceptance** workflow is manual (`workflow_dispatch`). An operator must configure repository secrets `DHI_USERNAME` and a read-only `DHI_TOKEN`, then dispatch a trusted revision. It runs on a fresh Ubuntu runner, generates isolated credentials and a unique project, provisions the OPC catalogue, removes inference download connectivity, runs the live smoke check, and rehearses backup/restore. Cleanup removes that test project's volumes and temporary files. It does not deploy to an operator's existing installation.
 
 Only this explicit manual workflow receives DHI credentials. PR code never receives those secrets, and there is no `pull_request_target` workflow or production credential reuse. Required-merge-check branch rules and GPU acceptance remain outside this increment.
 

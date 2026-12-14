@@ -7,7 +7,7 @@ ENV_FILE=${LLMOPS_ENV_FILE:-"$DEPLOY/.env"}
 
 usage() {
     echo "Usage: $0 {init|init-db} | {opc|enterprise} <docker compose arguments>" >&2
-    echo "Operations: {opc|enterprise} {doctor|smoke|backup <file>|restore-check <file>}" >&2
+    echo "Operations: opc pull-models (online only) or {opc|enterprise} {doctor|smoke|backup <file>|restore-check <file>}" >&2
     echo "Set LLMOPS_ONLINE=1 only while provisioning model artifacts." >&2
     exit 2
 }
@@ -76,19 +76,26 @@ case "$ONLINE" in
     *) echo "LLMOPS_ONLINE must be 0 or 1." >&2; exit 2 ;;
 esac
 # Explicit files make invocation independent of the working directory.
+OVERLAY=$(mktemp)
+trap 'rm -f "$OVERLAY"' EXIT
+python3 "$ROOT/llmops/scripts/catalogue.py" "$MODE" "$ONLINE" > "$OVERLAY"
 compose() {
     if [ "$ONLINE" = 1 ]; then
         set -- -f "$DEPLOY/compose.online.yaml" "$@"
     fi
     docker compose --project-name "$PROJECT" \
         --env-file "$DEPLOY/images.lock.env" --env-file "$ENV_FILE" \
-        -f "$DEPLOY/compose.yaml" -f "$DEPLOY/compose.$MODE.yaml" "$@"
+        -f "$DEPLOY/compose.yaml" -f "$OVERLAY" -f "$DEPLOY/compose.$MODE.yaml" "$@"
 }
 case "$1" in
     backup|restore-check)
         [ "$#" -eq 2 ] || usage
         command -v python3 >/dev/null
-        exec python3 "$ROOT/llmops/scripts/database.py" "$1" "$MODE" "$2"
+        python3 "$ROOT/llmops/scripts/database.py" "$1" "$MODE" "$2"
+        ;;
+    pull-models)
+        [ "$#" -eq 1 ] && [ "$MODE" = opc ] && [ "$ONLINE" = 1 ] || usage
+        compose exec -T litellm /opt/litellm/bin/python /etc/sovereignai/smoke.py pull-models
         ;;
     smoke)
         [ "$#" -eq 1 ] || usage

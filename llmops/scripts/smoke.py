@@ -19,6 +19,23 @@ def request(base, path, key=None, payload=None):
             return error.code, error.read(1024 * 1024)
 
 
+def catalogue():
+    yield "chat", os.environ["MODEL_NAME"]
+    for name in filter(None, os.environ.get("EXTRA_ROUTES", "").split(",")):
+        prefix = name.upper()
+        yield os.environ[prefix + "_TYPE"], os.environ[prefix + "_MODEL"]
+
+
+def pull_models():
+    for _, model in catalogue():
+        payload = json.dumps({"model": model, "stream": False}).encode()
+        req = Request("http://inference:11434/api/pull", data=payload,
+                      headers={"Content-Type": "application/json"})
+        with urlopen(req, timeout=3600) as response:
+            if json.load(response).get("status") != "success":
+                raise RuntimeError("Ollama provisioning failed.")
+
+
 def verify(base, key):
     for credential in (None, "sk-invalid-smoke-test-key"):
         status, _ = request(base, "/v1/models", credential)
@@ -28,10 +45,28 @@ def verify(base, key):
     if status != 200:
         raise RuntimeError(f"Authenticated model listing failed (HTTP {status}).")
     models = json.loads(body)
-    if os.environ["MODEL_NAME"] not in {model["id"] for model in models["data"]}:
-        raise RuntimeError("Configured model missing from gateway.")
+    available = {model["id"] for model in models["data"]}
+    for kind, model in catalogue():
+        if model not in available:
+            raise RuntimeError(f"Configured {kind} model missing from gateway.")
+        verify_route(base, key, kind, model)
+
+
+def verify_route(base, key, kind, model):
+    if kind == "embedding":
+        status, body = request(base, "/v1/embeddings", key, {"model": model, "input": "hello"})
+        if status != 200 or not json.loads(body)["data"][0]["embedding"]:
+            raise RuntimeError(f"Embedding failed (HTTP {status}).")
+        return
+    if kind == "rerank":
+        status, body = request(base, "/v1/rerank", key, {
+            "model": model, "query": "fruit", "documents": ["apple", "stone"], "top_n": 1,
+        })
+        if status != 200 or not json.loads(body)["results"]:
+            raise RuntimeError(f"Reranking failed (HTTP {status}).")
+        return
     status, body = request(base, "/v1/chat/completions", key, {
-        "model": os.environ["MODEL_NAME"],
+        "model": model,
         "messages": [{"role": "user", "content": "Say hello in one word."}],
         "max_tokens": 256,
         "stream": False,
@@ -48,7 +83,7 @@ def verify_database(base, key):
     if status != 200 or json.loads(body).get("db") != "connected":
         raise RuntimeError("LiteLLM database is not connected.")
     status, body = request(base, "/key/generate", key, {
-        "models": [os.environ["MODEL_NAME"]], "duration": "5m", "key_alias": "llmops-smoke"
+        "models": [model for _, model in catalogue()], "duration": "30m", "key_alias": "llmops-smoke"
     })
     if status != 200:
         raise RuntimeError(f"Database-backed key creation failed (HTTP {status}).")
@@ -65,12 +100,15 @@ def verify_database(base, key):
 
 if __name__ == "__main__":
     try:
+        if sys.argv[1:] == ["pull-models"]:
+            pull_models()
+            sys.exit(0)
         key = os.environ.get("LITELLM_MASTER_KEY")
         if not key:
             raise RuntimeError("LITELLM_MASTER_KEY is required.")
         verify("http://127.0.0.1:4000", key)
         verify_database("http://127.0.0.1:4000", key)
-    except (RuntimeError, URLError, ValueError, KeyError, TypeError, TimeoutError) as error:
+    except (RuntimeError, URLError, ValueError, KeyError, IndexError, TypeError, TimeoutError) as error:
         # Never print credentials, response bodies, or generated model content.
         print(f"LLMOps smoke check failed: {type(error).__name__}: "
               f"{error if isinstance(error, RuntimeError) else 'invalid or unavailable response'}",

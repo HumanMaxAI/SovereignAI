@@ -1,0 +1,100 @@
+"""Render non-secret Compose overrides for the selected inference catalogue."""
+import json
+import os
+from pathlib import Path
+import re
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+DEPLOY = ROOT / "deploy/compose"
+
+
+def reservation(devices):
+    if not isinstance(devices, list) or not devices or not all(
+        isinstance(g, str) and re.fullmatch(r"[0-9]+", g) for g in devices
+    ):
+        raise ValueError("Expected a list of GPU indices")
+    return {"resources": {"reservations": {"devices": [
+        {"driver": "nvidia", "device_ids": devices, "capabilities": ["gpu"]}
+    ]}}}
+
+
+def worker(model, entry, prefix, online):
+    devices = entry["gpus"]
+    deploy = reservation(devices)
+    command = [model, "--revision", "${" + prefix + "_REVISION:-main}",
+               "--host", "0.0.0.0", "--port", "8000", "--disable-log-requests",
+               "--tensor-parallel-size", str(len(devices)),
+               "--max-model-len", "${" + prefix + "_MAX_MODEL_LEN:-4096}",
+               "--gpu-memory-utilization", "${" + prefix + "_GPU_UTILIZATION:-0.80}"]
+    if entry["type"] in ("embedding", "rerank"):
+        command += ["--runner", "pooling"]
+    return {
+        "extends": {"file": str(DEPLOY / "vllm.worker.yaml"), "service": "worker"},
+        "command": command,
+        "networks": ["inference"] + (["provisioning"] if online else []),
+        "environment": {"HF_HUB_OFFLINE": str(int(not online)),
+                        "TRANSFORMERS_OFFLINE": str(int(not online))},
+        "deploy": deploy,
+    }
+
+
+def render(profile, catalogue, online):
+    entries = catalogue[profile]
+    opc = profile == "opc"
+    env = {"EXTRA_ROUTES": ",".join(entries)}
+    gateway = {"environment": env, "depends_on": {}}
+    services = {"litellm": gateway}
+    volumes = {}
+    devices = []
+    if not opc:
+        devices = list(catalogue.get("chat_gpus", ["0"]))
+        services["inference"] = {"deploy": reservation(devices)}
+    config = (ROOT / "llmops/routing/litellm/config.yaml").read_text()
+    routes = []
+    for name, entry in entries.items():
+        kind = entry["type"]
+        if not re.fullmatch(r"[a-z][a-z0-9]{0,30}", name) or name in ("chat", "inference", "served"):
+            raise ValueError("Invalid route name")
+        if kind not in ("chat", "reasoning", "embedding", "rerank") or (opc and kind == "rerank"):
+            raise ValueError("Unsupported route type")
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]*", entry["model"]):
+            raise ValueError("Invalid model ID")
+        key = name.upper()
+        prefix = ("OLLAMA_" if opc else "VLLM_") + key
+        model = "${" + prefix + "_MODEL:-" + entry["model"] + "}"
+        if opc:
+            provider = "ollama" if kind == "embedding" else "ollama_chat"
+            base = "http://inference:11434"
+        else:
+            service = "inference-" + name
+            backend = worker(model, entry, prefix, online)
+            devices.extend(entry["gpus"])
+            volume = "vllm-" + name + "-cache"
+            volumes[volume] = {}
+            backend["volumes"] = [volume + ":/home/nonroot/.cache"]
+            services[service] = backend
+            gateway["depends_on"][service] = {"condition": "service_healthy"}
+            provider = "hosted_vllm" if kind == "rerank" else "openai"
+            base = f"http://{service}:8000" + ("" if kind == "rerank" else "/v1")
+        env[key + "_MODEL"] = model
+        env[key + "_TYPE"] = kind
+        env[key + "_ROUTE"] = provider + "/" + model
+        routes.append({"model_name": "os.environ/" + key + "_MODEL",
+                       "litellm_params": {"model": "os.environ/" + key + "_ROUTE",
+                                          "api_base": base, "api_key": "os.environ/INFERENCE_API_KEY"},
+                       "model_info": {"mode": "chat" if kind == "reasoning" else kind}})
+    if len(devices) != len(set(devices)):
+        raise ValueError("GPU indices must be unique")
+    extra = "".join("  - " + json.dumps(route) + "\n" for route in routes)
+    config = config.replace("# Additional catalogue routes", extra.rstrip())
+    return {"services": services, "volumes": volumes, "configs": {"routes": {"content": config}}}
+
+
+if __name__ == "__main__":
+    path = Path(os.environ.get("LLMOPS_CATALOGUE", DEPLOY / "models.json"))
+    try:
+        profile, online = sys.argv[1:]
+        print(json.dumps(render(profile, json.loads(path.read_text()), online == "1")))
+    except (KeyError, TypeError, ValueError, OSError, AttributeError):
+        sys.exit("Invalid model catalogue. Check the selected profile, model IDs, types and GPUs.")

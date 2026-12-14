@@ -18,8 +18,10 @@ services:
       NO_PROXY: "localhost,127.0.0.1,inference,postgres"
     ports:
       - "127.0.0.1:${LITELLM_PORT:-4000}:4000"
+    configs:
+      - source: routes
+        target: /etc/sovereignai/litellm.yaml
     volumes:
-      - ../../llmops/routing/litellm/config.yaml:/etc/sovereignai/litellm.yaml:ro
       - ../../llmops/scripts/smoke.py:/etc/sovereignai/smoke.py:ro
     networks:
       - gateway

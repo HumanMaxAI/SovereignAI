@@ -11,7 +11,7 @@ permissions:
 jobs:
   opc:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 45
     env:
       LLMOPS_PROJECT_NAME: sovereignai-ci-${{ github.run_id }}-${{ github.run_attempt }}
       LLMOPS_ENV_FILE: /tmp/sovereignai-${{ github.run_id }}-${{ github.run_attempt }}.env
@@ -47,7 +47,7 @@ jobs:
       - name: Provision model and restart without inference egress
         run: |
           LLMOPS_ONLINE=1 ./llmops/stack.sh opc up -d --wait --wait-timeout 180
-          LLMOPS_ONLINE=1 ./llmops/stack.sh opc exec -T inference /usr/bin/ollama pull qwen3.5:2b
+          LLMOPS_ONLINE=1 ./llmops/stack.sh opc pull-models
           LLMOPS_ONLINE=1 ./llmops/stack.sh opc down
           ./llmops/stack.sh opc up -d --wait --wait-timeout 180
       - name: Verify authentication, inference, virtual keys, and backup recovery

@@ -1,0 +1,12 @@
+{
+  "opc": {
+    "reasoning": {"type": "reasoning", "model": "qwen3.5:4b"},
+    "embedding": {"type": "embedding", "model": "qwen3-embedding:0.6b"}
+  },
+  "chat_gpus": ["0"],
+  "enterprise": {
+    "reasoning": {"type": "reasoning", "model": "Qwen/Qwen3.5-4B", "gpus": ["1"]},
+    "embedding": {"type": "embedding", "model": "Qwen/Qwen3-Embedding-0.6B", "gpus": ["2"]},
+    "reranking": {"type": "rerank", "model": "BAAI/bge-reranker-v2-m3", "gpus": ["3"]}
+  }
+}

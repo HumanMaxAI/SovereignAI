@@ -1,17 +1,18 @@
 """Exercise the acceptance probe against a local HTTP server, without model downloads."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import io
 import json
 import os
 import threading
 import unittest
 from unittest.mock import patch
 
-from llmops.scripts.smoke import verify, verify_database
+from llmops.scripts.smoke import pull_models, verify, verify_database, verify_route
 
 
 class SmokeProbeTests(unittest.TestCase):
     def setUp(self):
-        env = patch.dict(os.environ, MODEL_NAME="qwen3.5:2b")
+        env = patch.dict(os.environ, MODEL_NAME="qwen3.5:2b", EXTRA_ROUTES="")
         env.start()
         self.addCleanup(env.stop)
 
@@ -51,6 +52,38 @@ class SmokeProbeTests(unittest.TestCase):
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         return f"http://127.0.0.1:{server.server_port}"
+
+    def test_catalogue_provisioning_and_endpoint_selection(self):
+        models = ["qwen3.5:2b", "qwen3.5:4b", "qwen3-embedding:0.6b"]
+        with patch.dict(os.environ, EXTRA_ROUTES="reasoning,embedding",
+                        REASONING_TYPE="reasoning", REASONING_MODEL=models[1],
+                        EMBEDDING_TYPE="embedding", EMBEDDING_MODEL=models[2]):
+            with patch("llmops.scripts.smoke.urlopen", side_effect=[
+                io.BytesIO(b'{"status":"success"}') for _ in models
+            ]) as pull:
+                pull_models()
+                self.assertEqual([json.loads(c.args[0].data)["model"] for c in pull.call_args_list], models)
+            listing = json.dumps({"data": [{"id": m} for m in models]}).encode()
+            chat = (200, b'{"choices":[{"message":{"content":"ok"}}]}')
+            with patch("llmops.scripts.smoke.request", side_effect=[
+                (401, b""), (403, b""), (200, listing), chat, chat,
+                (200, b'{"data":[{"embedding":[0.5]}]}')
+            ]) as request:
+                verify("http://gateway", "test-key")
+                calls = request.call_args_list[3:]
+                self.assertEqual([c.args[3]["model"] for c in calls], models)
+                self.assertEqual([c.args[1] for c in calls], ["/v1/chat/completions"] * 2 + ["/v1/embeddings"])
+
+    def test_rerank_and_empty_results(self):
+        with patch("llmops.scripts.smoke.request", side_effect=[
+            (200, b'{"results":[{"index":0}]}'), (200, b'{"results":[]}'),
+            (200, b'{"data":[{"embedding":[]}]}')
+        ]) as request:
+            verify_route("http://gateway", "test-key", "rerank", "ranker")
+            self.assertEqual(request.call_args.args[1], "/v1/rerank")
+            for kind in ("rerank", "embedding"):
+                with self.assertRaises(RuntimeError):
+                    verify_route("http://gateway", "test-key", kind, "model")
 
     def test_authenticated_route_and_completion_pass(self):
         verify(self.serve(), "test-key")
