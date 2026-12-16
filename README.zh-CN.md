@@ -107,5 +107,3 @@ curl http://127.0.0.1:4000/v1/chat/completions \
 - [Compose 部署指南](deploy/compose/README.md)
 - [运维、备份与恢复演练](docs/llmops-operations.md)
 - [容器镜像策略](images/README.md)
-
-项目对主权 AI 的理解参考了麦肯锡的 [What is sovereign AI?](https://www.mckinsey.com/featured-insights/mckinsey-explainers/what-is-sovereign-ai)。六层架构与仓库结构由本项目设计。

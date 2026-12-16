@@ -62,7 +62,3 @@ LLMOps includes deployment configuration, an initialization/Compose helper, and 
 Containerization is a deployment baseline. Data location, operator access, network egress, model provenance, and legal requirements still determine the sovereignty of an installation.
 
 See [architecture](docs/architecture.md), [deployment layout](deploy/README.md), and [image policy](images/README.md).
-
-## Reference
-
-The project's sovereignty framing draws on [McKinsey: What is sovereign AI?](https://www.mckinsey.com/featured-insights/mckinsey-explainers/what-is-sovereign-ai). The repository layout and component boundaries are project design decisions.
