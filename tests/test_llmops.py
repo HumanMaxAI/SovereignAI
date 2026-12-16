@@ -108,9 +108,13 @@ class ComposeContracts(unittest.TestCase):
         opc = self.render("opc")
         gateway = opc["services"]["litellm"]["environment"]
         self.assertEqual(gateway["EMBEDDING_ROUTE"], "ollama/qwen3-embedding:0.6b")
-        self.assertEqual(gateway["REASONING_ROUTE"], "ollama_chat/qwen3.5:4b")
+        self.assertEqual(gateway["REASONING_ROUTE"], "ollama_chat/qwen3:1.7b")
+        self.assertEqual(gateway["GEMMA_ROUTE"], "ollama_chat/gemma4:e2b-it-qat")
+        self.assertEqual(gateway["GEMMA_TYPE"], "chat")
+        self.assertEqual(opc["services"]["inference"]["environment"]["OLLAMA_MAX_LOADED_MODELS"], "1")
+        self.assertEqual(int(opc["services"]["inference"]["mem_limit"]), 5500 * 1024**2)
         self.assertNotIn("RERANKING_ROUTE", gateway)
-        self.assertEqual(opc["configs"]["routes"]["content"].count("http://inference:11434"), 2)
+        self.assertEqual(opc["configs"]["routes"]["content"].count("http://inference:11434"), 3)
         self.env["VLLM_EMBEDDING_MODEL"] = "custom/embed"
         for online in (True, False):
             config = self.render("enterprise", online)

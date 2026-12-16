@@ -7,7 +7,7 @@ Each project runs LiteLLM, PostgreSQL and one or more inference containers. Two 
 - Docker Engine/Desktop with a running daemon and Compose 2.24 or newer.
 - Access to `dhi.io`; authenticate with `docker login dhi.io`.
 - POSIX shell and OpenSSL for configuration initialization. Host Python 3.12+ renders the catalogue with the standard library; the runtime probe uses container Python.
-- OPC: enough RAM for the selected model. The sample limits inference to 6 GiB and the gateway to 2 GiB. This profile uses CPU inference, including on Apple Silicon through Linux containers; it does not accelerate inference on the Mac GPU.
+- OPC: enough RAM for the selected model. The sample limits inference to 5500 MiB and the gateway to 2 GiB. This profile uses CPU inference, including on Apple Silicon through Linux containers; it does not accelerate inference on the Mac GPU.
 - Enterprise: a Linux NVIDIA GPU host, a driver compatible with the selected image's CUDA 13.0 requirement, and NVIDIA Container Toolkit configured for Docker. The full sample reserves four GPUs. Each worker has a 16 GiB host RAM limit and 2 GiB private shared memory. VRAM requirements depend on the model. Adjust capacity for the target hardware.
 
 Run these commands from the repository root. Profiles use separate project names and volumes but both bind host port 4000 by default. Stop one before starting the other, or configure separate environment files and ports.
@@ -37,7 +37,8 @@ Use [models.json](models.json) to add or remove routes alongside the base chat m
 | Request | OPC model ID | Enterprise model ID | Gateway endpoint |
 |---|---|---|---|
 | Chat | qwen3.5:2b | Qwen/Qwen3.5-9B | /v1/chat/completions |
-| Reasoning | qwen3.5:4b | Qwen/Qwen3.5-4B | /v1/chat/completions |
+| Alternate chat | gemma4:e2b-it-qat | — | /v1/chat/completions |
+| Reasoning | qwen3:1.7b | Qwen/Qwen3.5-4B | /v1/chat/completions |
 | Embeddings | qwen3-embedding:0.6b | Qwen/Qwen3-Embedding-0.6B | /v1/embeddings |
 | Reranking | Unavailable on this Ollama profile | BAAI/bge-reranker-v2-m3 | /v1/rerank |
 
@@ -57,8 +58,12 @@ Each extra entry uses a lowercase alphanumeric name starting with a letter, a `t
 
 New installations use [Qwen3.5 2B](https://ollama.com/library/qwen3.5:2b) for OPC and [Qwen3.5 9B](https://huggingface.co/Qwen/Qwen3.5-9B) for enterprise. LiteLLM exposes `OLLAMA_MODEL` or `VLLM_MODEL` directly. Remove obsolete `VLLM_SERVED_MODEL_NAME` settings and update clients and model-scoped virtual keys that used the previous alias. To migrate, edit only the relevant entries in your private `.env`, then repeat provisioning. Keep the database credentials and salt unchanged.
 
-- OPC uses `OLLAMA_MODEL=qwen3.5:2b` and `OLLAMA_MEMORY=6g`.
+- OPC uses `OLLAMA_MODEL=qwen3.5:2b` and `OLLAMA_MEMORY=5500m`.
 - Enterprise uses `VLLM_MODEL=Qwen/Qwen3.5-9B`. Update any pinned revision to match the new model and check available VRAM before startup.
+
+The four OPC downloads total about 9 GB with the tested tags. Ollama keeps one model loaded at a time by default. Switching models can add cold-start latency. Set `OLLAMA_GEMMA_MODEL` to override the alternate chat model. Existing `.env` overrides take precedence over [models.json](models.json).
+
+The OPC smoke test sends `think: false` and a 32-token limit on chat requests, including the reasoning route. This checks that the gateway returns final text on CPU. It leaves application requests unchanged and does not evaluate reasoning quality.
 
 Provision all configured models with explicit inference egress:
 

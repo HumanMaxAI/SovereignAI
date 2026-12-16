@@ -65,12 +65,16 @@ def verify_route(base, key, kind, model):
         if status != 200 or not json.loads(body)["results"]:
             raise RuntimeError(f"Reranking failed (HTTP {status}).")
         return
-    status, body = request(base, "/v1/chat/completions", key, {
+    payload = {
         "model": model,
         "messages": [{"role": "user", "content": "Say hello in one word."}],
         "max_tokens": 256,
         "stream": False,
-    })
+    }
+    # Keep CPU smoke requests bounded without changing application defaults.
+    if os.environ.get("INFERENCE_MODEL", "").startswith("ollama_chat/"):
+        payload.update(think=False, max_tokens=32)
+    status, body = request(base, "/v1/chat/completions", key, payload)
     if status != 200:
         raise RuntimeError(f"Inference completion failed (HTTP {status}).")
     choices = json.loads(body).get("choices", [])

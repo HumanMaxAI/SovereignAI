@@ -1,7 +1,8 @@
 {
   "opc": {
-    "reasoning": {"type": "reasoning", "model": "qwen3.5:4b"},
-    "embedding": {"type": "embedding", "model": "qwen3-embedding:0.6b"}
+    "reasoning": {"type": "reasoning", "model": "qwen3:1.7b"},
+    "embedding": {"type": "embedding", "model": "qwen3-embedding:0.6b"},
+    "gemma": {"type": "chat", "model": "gemma4:e2b-it-qat"}
   },
   "chat_gpus": ["0"],
   "enterprise": {

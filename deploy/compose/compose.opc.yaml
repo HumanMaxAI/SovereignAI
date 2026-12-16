@@ -30,7 +30,7 @@ services:
       timeout: 5s
       retries: 5
       start_period: 20s
-    mem_limit: ${OLLAMA_MEMORY:-6g}
+    mem_limit: ${OLLAMA_MEMORY:-5500m}
     cpus: 4
 
 volumes:

@@ -54,8 +54,9 @@ class SmokeProbeTests(unittest.TestCase):
         return f"http://127.0.0.1:{server.server_port}"
 
     def test_catalogue_provisioning_and_endpoint_selection(self):
-        models = ["qwen3.5:2b", "qwen3.5:4b", "qwen3-embedding:0.6b"]
-        with patch.dict(os.environ, EXTRA_ROUTES="reasoning,embedding",
+        models = ["qwen3.5:2b", "qwen3:1.7b", "qwen3-embedding:0.6b", "gemma4:e2b-it-qat"]
+        with patch.dict(os.environ, EXTRA_ROUTES="reasoning,embedding,gemma",
+                        INFERENCE_MODEL="ollama_chat/" + models[0], GEMMA_TYPE="chat", GEMMA_MODEL=models[3],
                         REASONING_TYPE="reasoning", REASONING_MODEL=models[1],
                         EMBEDDING_TYPE="embedding", EMBEDDING_MODEL=models[2]):
             with patch("llmops.scripts.smoke.urlopen", side_effect=[
@@ -67,12 +68,26 @@ class SmokeProbeTests(unittest.TestCase):
             chat = (200, b'{"choices":[{"message":{"content":"ok"}}]}')
             with patch("llmops.scripts.smoke.request", side_effect=[
                 (401, b""), (403, b""), (200, listing), chat, chat,
-                (200, b'{"data":[{"embedding":[0.5]}]}')
+                (200, b'{"data":[{"embedding":[0.5]}]}'), chat
             ]) as request:
                 verify("http://gateway", "test-key")
                 calls = request.call_args_list[3:]
                 self.assertEqual([c.args[3]["model"] for c in calls], models)
-                self.assertEqual([c.args[1] for c in calls], ["/v1/chat/completions"] * 2 + ["/v1/embeddings"])
+                self.assertEqual([c.args[1] for c in calls], ["/v1/chat/completions"] * 2 + ["/v1/embeddings", "/v1/chat/completions"])
+                for call in calls:
+                    if call.args[1] == "/v1/chat/completions":
+                        self.assertIs(call.args[3]["think"], False)
+                        self.assertEqual(call.args[3]["max_tokens"], 32)
+                    else:
+                        self.assertNotIn("think", call.args[3])
+
+    def test_enterprise_chat_keeps_provider_defaults(self):
+        with patch.dict(os.environ, INFERENCE_MODEL="openai/model"), patch(
+            "llmops.scripts.smoke.request", return_value=(200, b'{"choices":[{"message":{"content":"ok"}}]}')
+        ) as request:
+            verify_route("http://gateway", "test-key", "reasoning", "model")
+            self.assertNotIn("think", request.call_args.args[3])
+            self.assertEqual(request.call_args.args[3]["max_tokens"], 256)
 
     def test_rerank_and_empty_results(self):
         with patch("llmops.scripts.smoke.request", side_effect=[
