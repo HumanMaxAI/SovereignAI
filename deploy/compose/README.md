@@ -1,14 +1,14 @@
 # LLMOps with Docker Compose
 
-Three persistent services run in one Compose project: `litellm`, `inference`, and `postgres`. Two one-shot jobs, `postgres-init` and `litellm-migrate`, prepare the application role and schema before the gateway starts. Choose exactly one backend overlay: OPC uses Ollama; enterprise uses vLLM. Both include PostgreSQL. Both expose the OpenAI-compatible model alias `sovereign-chat`.
+Each project runs LiteLLM, PostgreSQL and one or more inference containers. Two one-shot jobs, `postgres-init` and `litellm-migrate`, prepare the application role and schema before the gateway starts. Choose exactly one backend overlay: OPC uses Ollama; enterprise uses vLLM. Both include PostgreSQL. Use the model ID returned by `GET /v1/models` in OpenAI-compatible requests.
 
 ## Requirements
 
 - Docker Engine/Desktop with a running daemon and Compose 2.24 or newer.
 - Access to `dhi.io`; authenticate with `docker login dhi.io`.
-- POSIX shell and OpenSSL for configuration initialization. Host Python 3 is needed only for repository tests; the runtime probe uses container Python.
-- OPC: enough RAM for the selected model. The sample limits inference to 4 GiB and the gateway to 2 GiB. This profile uses CPU inference, including on Apple Silicon through Linux containers; it does not accelerate inference on the Mac GPU.
-- Enterprise: a Linux NVIDIA GPU host, a driver compatible with the selected image's CUDA 13.0 requirement, and NVIDIA Container Toolkit configured for Docker. The sample reserves one GPU, limits inference host RAM to 16 GiB, and provides 2 GiB private shared memory. VRAM requirements depend on the model. Adjust capacity for the target hardware.
+- POSIX shell and OpenSSL for configuration initialization. Host Python 3.12+ renders the catalogue with the standard library; the runtime probe uses container Python.
+- OPC: enough RAM for the selected model. The sample limits inference to 5500 MiB and the gateway to 2 GiB. This profile uses CPU inference, including on Apple Silicon through Linux containers; it does not accelerate inference on the Mac GPU.
+- Enterprise: a Linux NVIDIA GPU host, a driver compatible with the selected image's CUDA 13.0 requirement, and NVIDIA Container Toolkit configured for Docker. The full sample reserves four GPUs. Each worker has a 16 GiB host RAM limit and 2 GiB private shared memory. VRAM requirements depend on the model. Adjust capacity for the target hardware.
 
 Run these commands from the repository root. Profiles use separate project names and volumes but both bind host port 4000 by default. Stop one before starting the other, or configure separate environment files and ports.
 
@@ -30,17 +30,50 @@ Existing environment files from the database-free version can be upgraded with `
 
 Image references come from [images.lock.env](images.lock.env). An approved internal mirror can be configured through image-variable overrides in the private environment file; preserve the same digests and runtime contracts.
 
+## Model catalogue
+
+Use [models.json](models.json) to add or remove routes alongside the base chat model. Run commands through `llmops/stack.sh` so Compose receives the generated LiteLLM configuration and the matching workers.
+
+| Request | OPC model ID | Enterprise model ID | Gateway endpoint |
+|---|---|---|---|
+| Chat | qwen3.5:2b | Qwen/Qwen3.5-9B | /v1/chat/completions |
+| Alternate chat | gemma4:e2b-it-qat | — | /v1/chat/completions |
+| Reasoning | qwen3:1.7b | Qwen/Qwen3.5-4B | /v1/chat/completions |
+| Embeddings | qwen3-embedding:0.6b | Qwen/Qwen3-Embedding-0.6B | /v1/embeddings |
+| Reranking | Unavailable on this Ollama profile | BAAI/bge-reranker-v2-m3 | /v1/rerank |
+
+Clients select a model by ID. Reasoning uses the model's default thinking behavior. Assign unique public IDs and restrict application keys to the IDs they need. For example, an OPC retrieval client can send the following request with an embedding-enabled key.
+
+```sh
+curl http://127.0.0.1:4000/v1/embeddings \
+  -H "Authorization: Bearer $APP_KEY" -H 'Content-Type: application/json' \
+  -d '{"model":"qwen3-embedding:0.6b","input":"Where is the invoice?"}'
+```
+
+For a private catalogue, copy the JSON file and export `LLMOPS_CATALOGUE=/absolute/path/models.json` for every stack command. For chat alone on one GPU, use `{"opc": {}, "enterprise": {}, "chat_gpus": ["0"]}`. Existing deployments also receive the new routes unless they select a smaller catalogue. Stop the previous stack before removing workers, retaining its volumes. Repeat provisioning after changes.
+
+Each extra entry uses a lowercase alphanumeric name starting with a letter, a `type` from the table (`chat`, `reasoning`, `embedding`, or enterprise-only `rerank`), and a `model`. Enterprise entries require a distinct list of GPU indices as strings. For example, add `"search": {"type":"embedding","model":"BAAI/bge-m3","gpus":["4"]}` under `enterprise`. The wrapper creates `inference-search` with a private cache and sets tensor parallelism to the number of assigned GPUs. Override values in the private environment with `VLLM_SEARCH_MODEL`, `VLLM_SEARCH_REVISION`, `VLLM_SEARCH_MAX_MODEL_LEN` and `VLLM_SEARCH_GPU_UTILIZATION`. OPC model overrides follow the same naming pattern, such as `OLLAMA_EMBEDDING_MODEL`.
+
 ## OPC: Ollama + LiteLLM
 
-Provision the sample model with explicit inference egress:
+New installations use [Qwen3.5 2B](https://ollama.com/library/qwen3.5:2b) for OPC and [Qwen3.5 9B](https://huggingface.co/Qwen/Qwen3.5-9B) for enterprise. LiteLLM exposes `OLLAMA_MODEL` or `VLLM_MODEL` directly. Remove obsolete `VLLM_SERVED_MODEL_NAME` settings and update clients and model-scoped virtual keys that used the previous alias. To migrate, edit only the relevant entries in your private `.env`, then repeat provisioning. Keep the database credentials and salt unchanged.
+
+- OPC uses `OLLAMA_MODEL=qwen3.5:2b` and `OLLAMA_MEMORY=5500m`.
+- Enterprise uses `VLLM_MODEL=Qwen/Qwen3.5-9B`. Update any pinned revision to match the new model and check available VRAM before startup.
+
+The four OPC downloads total about 9 GB with the tested tags. Ollama keeps one model loaded at a time by default. Switching models can add cold-start latency. Set `OLLAMA_GEMMA_MODEL` to override the alternate chat model. Existing `.env` overrides take precedence over [models.json](models.json).
+
+The OPC smoke test sends `think: false` and a 32-token limit on chat requests, including the reasoning route. This checks that the gateway returns final text on CPU. It leaves application requests unchanged and does not evaluate reasoning quality.
+
+Provision all configured models with explicit inference egress:
 
 ```sh
 LLMOPS_ONLINE=1 ./llmops/stack.sh opc pull
 LLMOPS_ONLINE=1 ./llmops/stack.sh opc up -d --wait --wait-timeout 120
-LLMOPS_ONLINE=1 ./llmops/stack.sh opc exec -T inference /usr/bin/ollama pull qwen2.5:0.5b
+LLMOPS_ONLINE=1 ./llmops/stack.sh opc pull-models
 ```
 
-If you change `OLLAMA_MODEL`, replace the model argument in the pull command to match. Server health does not mean that the selected model is downloaded.
+The gateway pulls each configured model into the shared Ollama cache. The default `OLLAMA_MAX_LOADED_MODELS=1` permits switching models on a small host. Raise it and `OLLAMA_MEMORY` for concurrent residency if RAM permits.
 
 Remove provisioning connectivity and start from cached artifacts:
 
@@ -54,7 +87,7 @@ Ollama models and registry keys persist in the project's `ollama-data` volume. T
 
 ## Enterprise host: vLLM + LiteLLM
 
-Choose an approved model and set `VLLM_MODEL_REVISION` to its Hugging Face commit SHA for reproducible downloads. The small sample uses `main` for initial evaluation. Keep `VLLM_TENSOR_PARALLEL_SIZE` and `VLLM_GPU_COUNT` consistent for multi-GPU deployments.
+Choose an approved model and set `VLLM_MODEL_REVISION` to its Hugging Face commit SHA for reproducible downloads. The 9B example uses `main` for initial evaluation. Replace legacy `VLLM_GPU_COUNT` with `chat_gpus` in the catalogue and match `VLLM_TENSOR_PARALLEL_SIZE` to its length. Pin revisions for each additional worker separately.
 
 ```sh
 ./llmops/stack.sh enterprise config --quiet
@@ -66,7 +99,7 @@ LLMOPS_ONLINE=1 ./llmops/stack.sh enterprise down
 ./llmops/stack.sh enterprise exec -T litellm /opt/litellm/bin/python /etc/sovereignai/smoke.py
 ```
 
-Initial startup downloads the model into `vllm-cache`. Offline starts enable Hugging Face/Transformers offline mode and reuse that volume. Changing the model/revision requires provisioning again. Private shared memory is used instead of host IPC.
+Initial startup downloads chat weights into `vllm-cache` and additional weights into per-worker cache volumes. Offline starts enable Hugging Face/Transformers offline mode and reuse that volume. Changing the model/revision requires provisioning again. Private shared memory is used instead of host IPC.
 
 vLLM health uses `/health`; LiteLLM waits for the inference service to become healthy and then checks its own readiness. The gateway supplies an internal vLLM key. That key does not protect every vLLM endpoint; the server remains unpublished.
 
@@ -89,15 +122,17 @@ For air-gapped deployment, transfer pinned images and provisioned model volumes 
 
 ## Operations and verification
 
+Use `./llmops/stack.sh opc doctor` for a read-only preflight and `./llmops/stack.sh opc smoke` for the existing in-container acceptance probe. Python 3.12+ is required on the operator host for the new backup/restore orchestration commands. See [operator commands and CI](../../docs/llmops-operations.md) for isolated installations, verified backups, restore rehearsals, and automated checks.
+
 ### Database operation
 
-Generate an application key using the master key locally; keep the returned key private and use it for model calls instead of the administrator key:
+This example uses the OPC default. For enterprise, substitute `Qwen/Qwen3.5-9B` or your configured model ID. Generate an application key using the master key locally; keep the returned key private and use it for model calls instead of the administrator key:
 
 ```sh
 curl http://127.0.0.1:4000/key/generate \
   -H 'Authorization: Bearer <MASTER_KEY>' \
   -H 'Content-Type: application/json' \
-  -d '{"models":["sovereign-chat"],"duration":"30d","key_alias":"my-app"}'
+  -d '{"models":["qwen3.5:2b"],"duration":"30d","key_alias":"my-app"}'
 ```
 
 `postgres-data` persists under the selected Compose project. PostgreSQL listens only on the internal `database` network; inference is not attached to it. The `postgres` administrator initializes a dedicated `litellm` role with no superuser, create-role, or create-database privilege. That role owns only the application database and can migrate its schema. The connection uses SCRAM password authentication over the isolated Docker bridge; enterprise installations needing transport encryption must add PostgreSQL TLS or use an approved TLS database endpoint.
@@ -140,11 +175,11 @@ On 2026-11-21, Docker Engine 29.9.3 / Compose 5.7.0 on linux/arm64 (Docker Deskt
 
 - Ten automated deployment/probe tests and shell syntax checks.
 - Digest-pinned DHI Ollama and LiteLLM startup with healthy status.
-- Gateway rejection of missing/invalid keys, discovery of `sovereign-chat`, and an actual CPU text completion.
+- Gateway rejection of missing/invalid keys, discovery of the previous alias, and an actual CPU text completion.
 - Shutdown, removal of inference provisioning connectivity, restart from the persistent model volume, and the same live probe again.
 - Inspection confirmed inference was attached only to its internal network; the loopback host API rejected a request without credentials with HTTP 401.
 
-The evaluated Ollama model was `qwen2.5:0.5b`, reported digest `a8b0c51577010a279d933d14c2a8ab4b268079d44c5c8830c0a93900f1827c67`. This records an evaluated artifact; provisioning by a mutable model tag is not a model lock. NVIDIA vLLM execution, load testing, HA, and complete enterprise isolation have not been validated.
+Both November runs used a previous model with digest `a8b0c51577010a279d933d14c2a8ab4b268079d44c5c8830c0a93900f1827c67`. Those runs do not validate the current reference models. NVIDIA vLLM execution, load testing, HA, and complete enterprise isolation have not been validated.
 
 ### Database-enabled profile validation
 

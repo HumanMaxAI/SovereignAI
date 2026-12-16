@@ -1,0 +1,109 @@
+# SovereignAI
+
+[English](README.md) | 简体中文
+
+SovereignAI 是面向企业和一人公司（OPC）的开源 AI 技术栈。你可以在自己的设备上运行模型，通过 LiteLLM 统一管理模型访问、密钥和用量。
+
+**当前进度**　已实现第 1、2 层的 Docker Compose 部署。OPC 版已在本地 CPU 环境完成四个模型的离线推理测试。企业版已提供 vLLM 配置，仍需在 NVIDIA GPU 主机上实测。第 3 至 6 层和 Kubernetes 部署目前处于设计阶段。
+
+## 选择部署方式
+
+| 项目 | OPC 单机版 | 企业单机版 |
+| --- | --- | --- |
+| 推理服务 | 一个 Ollama 容器共享多个模型 | 每个模型使用独立的 vLLM 容器和缓存卷 |
+| 硬件 | 当前镜像使用 CPU，包括 Apple Silicon 上的 Linux 容器 | Linux、NVIDIA GPU 和 NVIDIA Container Toolkit，完整示例使用 4 张 GPU |
+| 模型来源 | Ollama 官方仓库 | Hugging Face Hub |
+| 适用场景 | 本地开发、个人或小团队使用 | 在专用 GPU 主机上部署和验证模型服务 |
+
+两种部署均使用 LiteLLM 和 PostgreSQL。默认只有网关监听宿主机的 `127.0.0.1:4000`。推理服务和数据库分别接入独立的内部网络，不向宿主机发布端口。数据库保存虚拟密钥、用户、团队和用量记录。独立的一次性容器负责初始化数据库角色和迁移表结构。
+
+## OPC 快速开始
+
+准备 Docker Engine 或 Docker Desktop、Docker Compose 2.24 及以上版本、POSIX Shell、OpenSSL 和 Python 3.12 及以上版本。宿主机上的 Python 用于生成部署配置和执行运维命令，推理、网关和数据库均在容器中运行。
+
+默认模型权重共约 9 GB，另需预留容器镜像和数据卷空间。Ollama 的内存上限为 5500 MiB，默认一次加载一个模型。切换模型时需要等待加载，整机还需为 LiteLLM、PostgreSQL 和操作系统预留内存。
+
+### 1. 初始化
+
+在仓库根目录执行以下命令。已有 `deploy/compose/.env` 时跳过 `init`。
+
+```sh
+docker login dhi.io
+./llmops/stack.sh init
+./llmops/stack.sh opc doctor
+```
+
+`init` 根据 [环境变量示例](deploy/compose/.env.example) 创建私有配置文件，并生成网关密钥、数据库密码和加密盐值。请妥善保管这些值，尤其是 `LITELLM_SALT_KEY`。不要提交私有配置或公开完整的 Compose 渲染结果。
+
+### 2. 首次联网下载
+
+```sh
+LLMOPS_ONLINE=1 ./llmops/stack.sh opc pull
+LLMOPS_ONLINE=1 ./llmops/stack.sh opc up -d --wait --wait-timeout 180
+LLMOPS_ONLINE=1 ./llmops/stack.sh opc pull-models
+```
+
+`pull` 下载容器镜像，`pull-models` 将模型权重下载到 Ollama 的持久化数据卷。可在下载前编辑 [模型目录](deploy/compose/models.json)，删除不需要的附加模型。
+
+### 3. 关闭推理服务的下载网络并验收
+
+```sh
+LLMOPS_ONLINE=1 ./llmops/stack.sh opc down
+./llmops/stack.sh opc up -d --wait --wait-timeout 180
+./llmops/stack.sh opc smoke
+```
+
+验收脚本检查鉴权、模型列表、实际推理、数据库连接以及临时虚拟密钥的创建、使用和删除。为缩短 CPU 测试时间，OPC 验收请求关闭 thinking，并将生成上限设为 32 个 token。应用请求仍可自行配置推理参数。
+
+日常停止服务可执行 `./llmops/stack.sh opc down`。**请勿随意添加 `--volumes`**，该选项会删除本项目的模型缓存和数据库卷。
+
+## 默认模型与 API
+
+调用时将下表中的模型 ID 填入请求的 `model` 字段。可通过 `GET /v1/models` 查看当前密钥可访问的模型。
+
+| 用途 | OPC 模型 ID | 企业模型 ID | 接口 |
+| --- | --- | --- | --- |
+| 对话 | `qwen3.5:2b` | `Qwen/Qwen3.5-9B` | `/v1/chat/completions` |
+| 备用对话 | `gemma4:e2b-it-qat` | — | `/v1/chat/completions` |
+| 推理 | `qwen3:1.7b` | `Qwen/Qwen3.5-4B` | `/v1/chat/completions` |
+| 文本向量 | `qwen3-embedding:0.6b` | `Qwen/Qwen3-Embedding-0.6B` | `/v1/embeddings` |
+| 检索重排 | — | `BAAI/bge-reranker-v2-m3` | `/v1/rerank` |
+
+按[部署指南](deploy/compose/README.md#database-operation)创建允许访问目标模型的虚拟密钥，并将其保存到当前终端的 `APP_KEY` 环境变量。应用只使用所需模型的虚拟密钥，主密钥留给管理员。
+
+```sh
+curl http://127.0.0.1:4000/v1/chat/completions \
+  -H "Authorization: Bearer $APP_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"qwen3.5:2b","messages":[{"role":"user","content":"用一句话介绍主权 AI。"}],"think":false}'
+```
+
+## 企业版部署与隔离
+
+先核对 [模型目录](deploy/compose/models.json) 中的 `chat_gpus` 和各模型的 `gpus`，确保 GPU 编号与主机一致且不重复。单卡只运行对话模型时，可复制一份目录文件，将 `enterprise` 设为 `{}`，将 `chat_gpus` 设为 `["0"]`，再用 `LLMOPS_CATALOGUE` 指向该文件的绝对路径。
+
+首次部署前应核准权重来源，并将各模型版本固定到对应的 Hugging Face 提交。按[企业版部署步骤](deploy/compose/README.md#enterprise-host-vllm--litellm)联网准备权重，再关闭推理服务的下载网络，从缓存启动。
+
+当前 Compose 配置只覆盖单机 LLMOps。生产环境还需落实管理面、应用、智能体、工具与 MCP、模型和数据服务之间的访问规则，以及出口限制、TLS、租户隔离和高可用。关闭推理服务的下载网络并不保证整个系统无法访问外网。
+
+## 六层架构与仓库目录
+
+| 层级 | 目录 | 职责 |
+| --- | --- | --- |
+| 1. 模型推理 | [llmops/inference](llmops/inference/) | 使用 Ollama 或 vLLM 提供本地推理服务 |
+| 2. 模型路由 | [llmops/routing](llmops/routing/) | 通过 LiteLLM 统一接入模型、管理密钥并记录用量 |
+| 3. 控制平面 | [control-plane](control-plane/) | 管理安全护栏、身份、策略、工具和 MCP 访问权限 |
+| 4. 智能体编排 | [orchestration](orchestration/) | 协调智能体、工作流、状态和任务执行 |
+| 5. 信任引擎 | [trust-engine](trust-engine/) | 在智能体执行过程中验证操作并记录决策依据 |
+| 6. 智能体应用 | [apps](apps/) | 基于共享能力交付业务应用 |
+
+第 1、2 层合称 LLMOps。层号表示职责划分，信任引擎贯穿智能体执行过程。模块间的版本化接口位于 [contracts](contracts/)，部署配置和测试分别位于 [deploy](deploy/) 和 [tests](tests/)。
+
+## 部署原则与参考资料
+
+所有可运行的组件均采用容器部署，优先选用 Docker Hardened Images（DHI）。通过配置和适配器集成上游项目，模型与持久化数据使用独立存储，密钥在运行时注入。评估数据主权时，还需核查数据存放地点、运维权限、网络出口、模型来源和适用法规。
+
+- [架构与网络边界](docs/architecture.md)
+- [Compose 部署指南](deploy/compose/README.md)
+- [运维、备份与恢复演练](docs/llmops-operations.md)
+- [容器镜像策略](images/README.md)

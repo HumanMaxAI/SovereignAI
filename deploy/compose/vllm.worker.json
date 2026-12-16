@@ -1,0 +1,42 @@
+{
+  "image": "${VLLM_IMAGE:?Load images.lock.env}",
+  "environment": {
+    "VLLM_API_KEY": "${VLLM_API_KEY:?Run llmops/stack.sh init}",
+    "HF_TOKEN": "${HF_TOKEN:-}",
+    "HF_HUB_OFFLINE": "1",
+    "TRANSFORMERS_OFFLINE": "1",
+    "VLLM_NO_USAGE_STATS": "1",
+    "HF_HUB_DISABLE_TELEMETRY": "1",
+    "DO_NOT_TRACK": "1"
+  },
+  "shm_size": "${VLLM_SHM_SIZE:-2gb}",
+  "mem_limit": "${VLLM_MEMORY:-16g}",
+  "healthcheck": {
+    "test": [
+      "CMD",
+      "/opt/venv/bin/python",
+      "-c",
+      "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)"
+    ],
+    "interval": "15s",
+    "timeout": "10s",
+    "retries": 10,
+    "start_period": "600s"
+  },
+  "user": "65532:65532",
+  "restart": "unless-stopped",
+  "cap_drop": [
+    "ALL"
+  ],
+  "security_opt": [
+    "no-new-privileges:true"
+  ],
+  "pids_limit": 1024,
+  "logging": {
+    "driver": "json-file",
+    "options": {
+      "max-size": "10m",
+      "max-file": "3"
+    }
+  }
+}

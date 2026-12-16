@@ -26,6 +26,29 @@ class ComposeContracts(unittest.TestCase):
     def render(self, profile, online=False):
         return json.loads(self.run_stack(profile, "config", "--format", "json", online=online).stdout)
 
+    def test_reference_models_match_with_and_without_example_settings(self):
+        self.env.pop("OLLAMA_MODEL", None)
+        self.env.pop("VLLM_MODEL", None)
+        for defaults in ("example", "compose"):
+            with self.subTest(defaults=defaults):
+                opc = self.render("opc")["services"]
+                self.assertEqual(opc["inference"]["environment"]["OLLAMA_MODEL"], "qwen3.5:2b")
+                self.assertEqual(opc["litellm"]["environment"]["INFERENCE_MODEL"], "ollama_chat/qwen3.5:2b")
+                enterprise = self.render("enterprise")["services"]
+                self.assertEqual(enterprise["inference"]["command"][0], "Qwen/Qwen3.5-9B")
+            lines = self.env_file.read_text().splitlines(keepends=True)
+            self.env_file.write_text("".join(line for line in lines if not line.startswith(("OLLAMA_MODEL=", "VLLM_MODEL="))))
+
+    def test_custom_model_ids_are_public_and_route_to_the_same_backend_model(self):
+        self.env.update(OLLAMA_MODEL="qwen3.6:27b", VLLM_MODEL="Qwen/Qwen3.6-27B")
+        for profile, provider in (("opc", "ollama_chat"), ("enterprise", "openai")):
+            services = self.render(profile)["services"]
+            backend = services["inference"]
+            model = backend["environment"]["OLLAMA_MODEL"] if profile == "opc" else backend["command"][0]
+            gateway = services["litellm"]["environment"]
+            self.assertEqual(gateway["MODEL_NAME"], model)
+            self.assertEqual(gateway["INFERENCE_MODEL"], f"{provider}/{model}")
+
     def test_init_is_private_and_does_not_replace_credentials(self):
         original = self.env_file.read_bytes()
         self.assertEqual(self.env_file.stat().st_mode & 0o777, 0o600)
@@ -48,7 +71,10 @@ class ComposeContracts(unittest.TestCase):
             with self.subTest(profile=profile):
                 config = self.render(profile)
                 services = config["services"]
-                self.assertEqual(set(services), {"inference", "litellm", "postgres", "postgres-init", "litellm-migrate"})
+                expected = {"inference", "litellm", "postgres", "postgres-init", "litellm-migrate"}
+                if profile == "enterprise":
+                    expected.update({"inference-reasoning", "inference-embedding", "inference-reranking"})
+                self.assertEqual(set(services), expected)
                 self.assertNotIn("ports", services["inference"])
                 self.assertEqual(services["litellm"]["ports"][0]["host_ip"], "127.0.0.1")
                 self.assertTrue(config["networks"]["inference"]["internal"])
@@ -78,9 +104,77 @@ class ComposeContracts(unittest.TestCase):
         devices = enterprise["inference"]["deploy"]["resources"]["reservations"]["devices"]
         self.assertEqual(devices[0]["capabilities"], ["gpu"])
 
+    def test_catalogue_workers_and_routes(self):
+        opc = self.render("opc")
+        gateway = opc["services"]["litellm"]["environment"]
+        self.assertEqual(gateway["EMBEDDING_ROUTE"], "ollama/qwen3-embedding:0.6b")
+        self.assertEqual(gateway["REASONING_ROUTE"], "ollama_chat/qwen3:1.7b")
+        self.assertEqual(gateway["GEMMA_ROUTE"], "ollama_chat/gemma4:e2b-it-qat")
+        self.assertEqual(gateway["GEMMA_TYPE"], "chat")
+        self.assertEqual(opc["services"]["inference"]["environment"]["OLLAMA_MAX_LOADED_MODELS"], "1")
+        self.assertEqual(int(opc["services"]["inference"]["mem_limit"]), 5500 * 1024**2)
+        self.assertNotIn("RERANKING_ROUTE", gateway)
+        self.assertEqual(opc["configs"]["routes"]["content"].count("http://inference:11434"), 3)
+        self.env["VLLM_EMBEDDING_MODEL"] = "custom/embed"
+        for online in (True, False):
+            config = self.render("enterprise", online)
+            services = config["services"]
+            gateway = services["litellm"]
+            self.assertEqual(gateway["environment"]["EMBEDDING_ROUTE"], "openai/custom/embed")
+            self.assertTrue(gateway["environment"]["RERANKING_ROUTE"].startswith("hosted_vllm/"))
+            for index, name in enumerate(("reasoning", "embedding", "reranking"), 1):
+                service = "inference-" + name
+                worker = services[service]
+                self.assertNotIn("ports", worker)
+                self.assertEqual(set(worker["networks"]), {"inference", "provisioning"} if online else {"inference"})
+                self.assertEqual(worker["environment"]["HF_HUB_OFFLINE"], str(int(not online)))
+                self.assertEqual(worker["command"][0], gateway["environment"][name.upper() + "_MODEL"])
+                self.assertEqual("pooling" in worker["command"], name != "reasoning")
+                self.assertEqual(gateway["depends_on"][service]["condition"], "service_healthy")
+                devices = worker["deploy"]["resources"]["reservations"]["devices"]
+                self.assertEqual(devices[0]["device_ids"], [str(index)])
+                self.assertIn("http://" + service + ":8000", config["configs"]["routes"]["content"])
+
+    def test_custom_catalogue_removal_and_gpu_collision(self):
+        path = Path(self.temp.name) / "models.json"
+        self.env["LLMOPS_CATALOGUE"] = str(path)
+        path.write_text('{"opc": {}, "enterprise": {}}')
+        self.assertNotIn("inference-embedding", self.render("enterprise")["services"])
+        self.assertEqual(self.render("opc")["services"]["litellm"]["environment"]["EXTRA_ROUTES"], "")
+        entry = {"model": "custom/id", "type": "embedding", "gpus": ["0"]}
+        path.write_text(json.dumps({"enterprise": {"custom": entry}}))
+        self.assertNotEqual(self.run_stack("enterprise", "config", "--quiet", check=False).returncode, 0)
+        entry["gpus"] = ["2", "3"]
+        path.write_text(json.dumps({"enterprise": {"custom": entry}}))
+        self.assertIn("inference-custom", self.render("enterprise")["services"])
+
     def test_missing_master_key_fails_closed(self):
         self.env_file.write_text("VLLM_API_KEY=test-only-key\n")
         self.assertNotEqual(self.run_stack("opc", "config", "--quiet", check=False).returncode, 0)
+
+    def test_project_override_isolates_networks_and_volumes(self):
+        self.env["LLMOPS_PROJECT_NAME"] = "sovereignai-ci-42"
+        config = self.render("opc")
+        self.assertEqual(config["name"], "sovereignai-ci-42")
+        self.assertTrue(all(v["name"].startswith("sovereignai-ci-42_") for v in config["volumes"].values()))
+        self.assertTrue(all(v["name"].startswith("sovereignai-ci-42_") for v in config["networks"].values()))
+
+    def test_invalid_project_name_is_rejected(self):
+        self.env["LLMOPS_PROJECT_NAME"] = "Invalid/Name"
+        result = self.run_stack("opc", "config", "--quiet", check=False)
+        self.assertNotEqual(result.returncode, 0)
+
+    def test_doctor_reports_an_unavailable_daemon_without_credentials(self):
+        binary = Path(self.temp.name) / "docker"
+        binary.write_text('#!/bin/sh\nif [ "$1" = info ]; then exit 7; fi\nexit 0\n')
+        binary.chmod(0o755)
+        self.env["PATH"] = self.temp.name + os.pathsep + os.environ["PATH"]
+        result = self.run_stack("opc", "doctor", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Docker engine", result.stderr)
+        for line in self.env_file.read_text().splitlines():
+            if line.startswith("LITELLM_MASTER_KEY="):
+                self.assertNotIn(line.split("=", 1)[1], result.stdout + result.stderr)
 
     def test_database_is_private_and_migrations_gate_gateway_startup(self):
         for profile in ("opc", "enterprise"):
