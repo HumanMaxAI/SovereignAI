@@ -10,6 +10,8 @@ def request(base, path, key=None, payload=None):
     headers = {"Content-Type": "application/json"}
     if key is not None:
         headers["Authorization"] = f"Bearer {key}"
+    if payload is not None and path in ("/v1/chat/completions", "/v1/embeddings"):
+        payload = dict(payload, cache={"no-cache": True, "no-store": True})
     data = None if payload is None else json.dumps(payload).encode()
     try:
         with urlopen(Request(base + path, data=data, headers=headers), timeout=300) as response:
@@ -102,6 +104,19 @@ def verify_database(base, key):
             raise RuntimeError(f"Temporary key cleanup failed (HTTP {status}).")
 
 
+def verify_coordination():
+    # redis-py ships with the gateway. Keep the host test suite dependency-free.
+    from redis import Redis, RedisError
+
+    try:
+        with Redis(host="redis", port=6379, password=os.environ["REDIS_PASSWORD"],
+                   socket_connect_timeout=3, socket_timeout=3) as client:
+            if not client.ping():
+                raise RuntimeError("Redis did not respond to PING.")
+    except RedisError:
+        raise RuntimeError("Redis coordination connection failed.") from None
+
+
 if __name__ == "__main__":
     try:
         if sys.argv[1:] == ["pull-models"]:
@@ -110,6 +125,7 @@ if __name__ == "__main__":
         key = os.environ.get("LITELLM_MASTER_KEY")
         if not key:
             raise RuntimeError("LITELLM_MASTER_KEY is required.")
+        verify_coordination()
         verify("http://127.0.0.1:4000", key)
         verify_database("http://127.0.0.1:4000", key)
     except (RuntimeError, URLError, ValueError, KeyError, IndexError, TypeError, TimeoutError) as error:
@@ -118,4 +134,4 @@ if __name__ == "__main__":
               f"{error if isinstance(error, RuntimeError) else 'invalid or unavailable response'}",
               file=sys.stderr)
         sys.exit(1)
-    print("PASS: authentication, inference, database connection, and virtual key lifecycle verified.")
+    print("PASS: authentication, inference, Redis, database connection, and virtual key lifecycle verified.")

@@ -61,17 +61,17 @@ class ComposeContracts(unittest.TestCase):
         self.run_stack("init-db")
         upgraded = self.env_file.read_text()
         self.assertTrue(upgraded.startswith(original))
-        for name in ("POSTGRES_PASSWORD", "LITELLM_DB_PASSWORD", "LITELLM_SALT_KEY"):
+        for name in ("POSTGRES_PASSWORD", "LITELLM_DB_PASSWORD", "LITELLM_SALT_KEY", "REDIS_PASSWORD"):
             self.assertRegex(upgraded, name + r"=[a-f0-9]{64}")
         self.run_stack("init-db")
         self.assertEqual(upgraded, self.env_file.read_text())
 
-    def test_profiles_only_publish_gateway_and_pin_dhi_images(self):
+    def test_profiles_only_publish_gateway_and_pin_images(self):
         for profile in ("opc", "enterprise"):
             with self.subTest(profile=profile):
                 config = self.render(profile)
                 services = config["services"]
-                expected = {"inference", "litellm", "postgres", "postgres-init", "litellm-migrate"}
+                expected = {"redis", "inference", "litellm", "postgres", "postgres-init", "litellm-migrate"}
                 if profile == "enterprise":
                     expected.update({"inference-reasoning", "inference-embedding", "inference-reranking"})
                 self.assertEqual(set(services), expected)
@@ -80,8 +80,10 @@ class ComposeContracts(unittest.TestCase):
                 self.assertTrue(config["networks"]["inference"]["internal"])
                 self.assertEqual(set(services["inference"]["networks"]), {"inference"})
                 for service in services.values():
-                    self.assertRegex(service["image"], r"^dhi.io/.+@sha256:[a-f0-9]{64}$")
-                    self.assertEqual(service["user"], "70:70" if service in (services["postgres"], services["postgres-init"]) else "65532:65532")
+                    database = service in (services["postgres"], services["postgres-init"])
+                    prefix = r"^(docker.io/library/)?postgres:19[.]0-trixie" if database else r"^dhi[.]io/.+"
+                    self.assertRegex(service["image"], prefix + r"@sha256:[a-f0-9]{64}$")
+                    self.assertEqual(service["user"], "999:999" if database else "65532:65532")
                     self.assertEqual(service["cap_drop"], ["ALL"])
 
     def test_provisioning_egress_is_opt_in_and_only_for_inference(self):
@@ -148,6 +150,63 @@ class ComposeContracts(unittest.TestCase):
         path.write_text(json.dumps({"enterprise": {"custom": entry}}))
         self.assertIn("inference-custom", self.render("enterprise")["services"])
 
+    def test_pg19_separates_old_data_and_blocks_unmigrated_environments(self):
+        services = self.render("opc")["services"]
+        self.assertEqual(services["postgres"]["volumes"][0]["source"], "postgres19-data")
+        self.assertEqual(services["postgres-init"]["environment"]["POSTGRES19_READY"], "1")
+        self.env.pop("POSTGRES19_READY", None)
+        self.env_file.write_text(self.env_file.read_text().replace("POSTGRES19_READY=1", ""))
+        self.assertEqual(self.render("opc")["services"]["postgres-init"]["environment"]["POSTGRES19_READY"], "0")
+        script = ROOT / "llmops/routing/litellm/postgres-init.sh"
+        result = subprocess.run(["sh", str(script)], env={}, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("migration required", result.stderr)
+
+    def test_redis_is_private_authenticated_and_scoped_to_coordination(self):
+        for profile in ("opc", "enterprise"):
+            config = self.render(profile, online=True)
+            services = config["services"]
+            redis = services["redis"]
+            gateway = services["litellm"]
+            self.assertTrue(config["networks"]["coordination"]["internal"])
+            self.assertEqual(set(redis["networks"]), {"coordination"})
+            self.assertNotIn("ports", redis)
+            self.assertEqual(int(redis["mem_limit"]), 256 * 1024**2)
+            self.assertEqual(redis["healthcheck"]["test"], ["CMD", "redis-cli", "-e", "ping"])
+            self.assertEqual(gateway["depends_on"]["redis"]["condition"], "service_healthy")
+            password = redis["environment"]["REDISCLI_AUTH"]
+            self.assertRegex(password, r"^[a-f0-9]{64}$")
+            self.assertTrue(password == gateway["environment"]["REDIS_PASSWORD"])
+            self.assertTrue(password not in str(redis["command"]))
+            self.assertTrue(password in config["configs"]["redis-conf"]["content"])
+            for name, service in services.items():
+                if name not in ("redis", "litellm"):
+                    self.assertNotIn("coordination", service["networks"])
+                    self.assertTrue(password not in str(service))
+            routes = config["configs"]["routes"]["content"]
+            self.assertIn("coordination_redis:", routes)
+            self.assertIn("password: os.environ/REDIS_PASSWORD", routes)
+            self.assertIn("  cache: " + ("true" if profile == "opc" else "false"), routes)
+            self.assertIn("mode: default_on", routes)
+            self.assertIn("cache_policy.handler", routes)
+            self.assertTrue(password not in routes)
+
+    def test_cache_switches_and_ttls_override_independently(self):
+        self.env.update(OPC_RESPONSE_CACHE="false", ENTERPRISE_RESPONSE_CACHE="true",
+                        CHAT_CACHE_TTL="0", EMBEDDING_CACHE_TTL="120")
+        for profile, flag in (("opc", "false"), ("enterprise", "true")):
+            config = self.render(profile)
+            self.assertIn("  cache: " + flag, config["configs"]["routes"]["content"])
+            gateway = config["services"]["litellm"]["environment"]
+            self.assertEqual(gateway["CHAT_CACHE_TTL"], "0")
+            self.assertEqual(gateway["EMBEDDING_CACHE_TTL"], "120")
+
+    def test_missing_redis_password_blocks_startup(self):
+        self.env.pop("REDIS_PASSWORD", None)
+        lines = self.env_file.read_text().splitlines(keepends=True)
+        self.env_file.write_text("".join(line for line in lines if not line.startswith("REDIS_PASSWORD=")))
+        self.assertNotEqual(self.run_stack("opc", "config", "--quiet", check=False).returncode, 0)
+
     def test_missing_master_key_fails_closed(self):
         self.env_file.write_text("VLLM_API_KEY=test-only-key\n")
         self.assertNotEqual(self.run_stack("opc", "config", "--quiet", check=False).returncode, 0)
@@ -195,7 +254,7 @@ class ComposeContracts(unittest.TestCase):
                 self.assertEqual(migration["environment"]["DISABLE_SCHEMA_UPDATE"], "false")
                 self.assertEqual(gateway["environment"]["DATABASE_URL"], migration["environment"]["DATABASE_URL"])
                 self.assertIn("postgresql://litellm:", gateway["environment"]["DATABASE_URL"])
-                for secret in ("POSTGRES_PASSWORD", "LITELLM_DB_PASSWORD", "LITELLM_SALT_KEY"):
+                for secret in ("POSTGRES_PASSWORD", "LITELLM_DB_PASSWORD", "LITELLM_SALT_KEY", "REDIS_PASSWORD"):
                     self.assertIn(secret+"=", self.env_file.read_text())
 
 

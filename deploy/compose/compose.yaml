@@ -10,6 +10,9 @@ services:
     command: ["--config", "/etc/sovereignai/litellm.yaml", "--host", "0.0.0.0", "--port", "4000"]
     environment:
       <<: *litellm-database-environment
+      CHAT_CACHE_TTL: ${CHAT_CACHE_TTL:-3600}
+      EMBEDDING_CACHE_TTL: ${EMBEDDING_CACHE_TTL:-86400}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Run llmops/stack.sh init-db}
       DISABLE_SCHEMA_UPDATE: "true"
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?Run llmops/stack.sh init}
       LITELLM_LOCAL_MODEL_COST_MAP: "True"
@@ -22,12 +25,17 @@ services:
       - source: routes
         target: /etc/sovereignai/litellm.yaml
     volumes:
+      - ../../llmops/routing/litellm/cache_policy.py:/etc/sovereignai/cache_policy.py:ro
+      - ../../llmops/scripts/benchmark.py:/etc/sovereignai/benchmark.py:ro
       - ../../llmops/scripts/smoke.py:/etc/sovereignai/smoke.py:ro
     networks:
       - gateway
       - inference
       - database
+      - coordination
     depends_on:
+      redis:
+        condition: service_healthy
       inference:
         condition: service_healthy
       postgres:
@@ -49,10 +57,36 @@ services:
       driver: json-file
       options: {max-size: "10m", max-file: "3"}
 
+  redis:
+    image: ${REDIS_IMAGE:?Load images.lock.env}
+    user: "65532:65532"
+    restart: unless-stopped
+    command: ["redis-server", "/etc/sovereignai/redis.conf"]
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?Run llmops/stack.sh init-db}
+    configs:
+      - source: redis-conf
+        target: /etc/sovereignai/redis.conf
+    networks: [coordination]
+    healthcheck:
+      test: ["CMD", "redis-cli", "-e", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: ${REDIS_MEMORY:-256m}
+    cpus: 1
+    pids_limit: 64
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+
   postgres:
     image: ${POSTGRES_IMAGE:?Load images.lock.env}
     restart: unless-stopped
-    user: "70:70"
+    user: "999:999"
     environment:
       POSTGRES_USER: postgres
       POSTGRES_DB: litellm
@@ -60,7 +94,7 @@ services:
       POSTGRES_HOST_AUTH_METHOD: scram-sha-256
       POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256"
     volumes:
-      - postgres-data:/var/lib/postgresql
+      - postgres19-data:/var/lib/postgresql
     networks: [database]
     healthcheck:
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "litellm"]
@@ -81,9 +115,10 @@ services:
   postgres-init:
     image: ${POSTGRES_IMAGE:?Load images.lock.env}
     restart: "no"
-    user: "70:70"
+    user: "999:999"
     entrypoint: ["/bin/sh", "/etc/sovereignai/postgres-init.sh"]
     environment:
+      POSTGRES19_READY: ${POSTGRES19_READY:-0}
       PGHOST: postgres
       PGUSER: postgres
       PGDATABASE: litellm
@@ -131,10 +166,22 @@ services:
 
 networks:
   gateway: {}
+  coordination:
+    internal: true
   inference:
     internal: true
   database:
     internal: true
 
 volumes:
-  postgres-data: {}
+  postgres19-data: {}
+
+configs:
+  redis-conf:
+    content: |
+      protected-mode yes
+      requirepass "${REDIS_PASSWORD:?Run llmops/stack.sh init-db}"
+      maxmemory ${REDIS_MAXMEMORY:-160mb}
+      maxmemory-policy noeviction
+      save ""
+      appendonly no

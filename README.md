@@ -6,9 +6,15 @@ An open-source AI stack for enterprises and one-person companies (OPCs), spannin
 
 **Status:** LLMOps Compose files are implemented for Ollama + LiteLLM and vLLM + LiteLLM. The OPC CPU profile passed live inference checks, including restart without inference provisioning egress. The vLLM profile still needs NVIDIA target-hardware validation. Layers 3–6 and Kubernetes deployment remain design scaffolds.
 
+**Existing PostgreSQL 18 installations** must [migrate to PostgreSQL 19](docs/postgresql-19.md) before startup.
+
 Start with the [LLMOps deployment guide](deploy/compose/README.md).
 
+Both profiles use Redis for shared rate-limit counters and gateway coordination. Response caching defaults on for OPC and off for enterprise. See [local benchmarks and cache controls](docs/llmops-benchmark.md). Existing installations should run `./llmops/stack.sh init-db` to add the Redis password after updating the checkout.
+
 Both LLMOps profiles include PostgreSQL for LiteLLM virtual keys, user/team state, and usage records. Database initialization and schema migration run as separate container jobs; the database has no published host port.
+
+Run `./llmops/stack.sh opc benchmark` against a running OPC stack to test all models sequentially, under concurrency and with repeated requests.
 
 ## Architecture
 
