@@ -10,6 +10,8 @@ services:
     command: ["--config", "/etc/sovereignai/litellm.yaml", "--host", "0.0.0.0", "--port", "4000"]
     environment:
       <<: *litellm-database-environment
+      CHAT_CACHE_TTL: ${CHAT_CACHE_TTL:-3600}
+      EMBEDDING_CACHE_TTL: ${EMBEDDING_CACHE_TTL:-86400}
       REDIS_PASSWORD: ${REDIS_PASSWORD:?Run llmops/stack.sh init-db}
       DISABLE_SCHEMA_UPDATE: "true"
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?Run llmops/stack.sh init}
@@ -23,6 +25,8 @@ services:
       - source: routes
         target: /etc/sovereignai/litellm.yaml
     volumes:
+      - ../../llmops/routing/litellm/cache_policy.py:/etc/sovereignai/cache_policy.py:ro
+      - ../../llmops/scripts/benchmark.py:/etc/sovereignai/benchmark.py:ro
       - ../../llmops/scripts/smoke.py:/etc/sovereignai/smoke.py:ro
     networks:
       - gateway

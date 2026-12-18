@@ -8,7 +8,15 @@ model_list:
       api_key: os.environ/INFERENCE_API_KEY
 # Additional catalogue routes
 litellm_settings:
-  cache: false
+  cache: RESPONSE_CACHE_ENABLED
+  callbacks: ["cache_policy.handler"]
+  cache_params:
+    type: redis
+    host: redis
+    port: 6379
+    password: os.environ/REDIS_PASSWORD
+    mode: default_on
+    supported_call_types: [acompletion, aembedding]
   enable_redis_auth_cache: false
   telemetry: false
   set_verbose: false

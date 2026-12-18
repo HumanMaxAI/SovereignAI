@@ -186,8 +186,20 @@ class ComposeContracts(unittest.TestCase):
             routes = config["configs"]["routes"]["content"]
             self.assertIn("coordination_redis:", routes)
             self.assertIn("password: os.environ/REDIS_PASSWORD", routes)
-            self.assertIn("  cache: false", routes)
+            self.assertIn("  cache: " + ("true" if profile == "opc" else "false"), routes)
+            self.assertIn("mode: default_on", routes)
+            self.assertIn("cache_policy.handler", routes)
             self.assertTrue(password not in routes)
+
+    def test_cache_switches_and_ttls_override_independently(self):
+        self.env.update(OPC_RESPONSE_CACHE="false", ENTERPRISE_RESPONSE_CACHE="true",
+                        CHAT_CACHE_TTL="0", EMBEDDING_CACHE_TTL="120")
+        for profile, flag in (("opc", "false"), ("enterprise", "true")):
+            config = self.render(profile)
+            self.assertIn("  cache: " + flag, config["configs"]["routes"]["content"])
+            gateway = config["services"]["litellm"]["environment"]
+            self.assertEqual(gateway["CHAT_CACHE_TTL"], "0")
+            self.assertEqual(gateway["EMBEDDING_CACHE_TTL"], "120")
 
     def test_missing_redis_password_blocks_startup(self):
         self.env.pop("REDIS_PASSWORD", None)

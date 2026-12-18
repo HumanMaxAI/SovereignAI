@@ -1,0 +1,51 @@
+# 本地模型性能测试
+
+先启动已下载模型的 OPC，再从仓库根目录执行。脚本在 LiteLLM 容器内访问本机网关，使用容器已有的管理员密钥。测试产生真实推理负载和用量记录。输出为 JSON Lines，每个模型一行，不包含密钥、提示内容或模型回复。
+
+## 选择测试
+
+```sh
+# 顺序测试目录里的对话、推理和向量模型，每个模型先请求一次，再计时三次
+./llmops/stack.sh opc benchmark
+
+# 流式对话，观察首 token 和生成吞吐
+./llmops/stack.sh opc benchmark --model qwen3.5:2b --tokens 32 --runs 10
+
+# 向量批处理和并发测试
+./llmops/stack.sh opc benchmark --model qwen3-embedding:0.6b --batch 2 --concurrency 2 --runs 10
+
+# 重复完全相同的请求，分别检查对话和向量缓存
+./llmops/stack.sh opc benchmark --model qwen3.5:2b --cache --runs 5
+./llmops/stack.sh opc benchmark --model qwen3-embedding:0.6b --cache --runs 5
+
+# 输出到文件，便于比较不同配置
+./llmops/stack.sh opc benchmark --model gemma4:e2b-it-qat --runs 5 > /tmp/gemma.jsonl
+```
+
+使用企业版时将 `opc` 改为 `enterprise` 并使用相应的模型 ID。重排模型不参与测试。Ollama 默认关闭测试请求的 thinking，可加 `--think` 开启并适当增加 `--tokens`。普通流式测试将推理内容也计入首 token。每轮按模型顺序运行，并发只针对同一模型。单机内存紧张时先用默认并发 1。
+
+## 如何读结果
+
+- `first_request_ms` 单独记录首次请求。可能包含模型加载时间，脚本不会强制卸载模型。要测冷启动，先用 `./llmops/stack.sh opc exec -T inference /usr/bin/ollama ps` 确认目标模型未加载。
+- `p50_ms`、`p95_ms` 是后续成功请求的端到端耗时，按最近秩计算。小样本仅供快速检查。比较时请固定硬件、模型版本、并发和 token 上限。
+- `ttft_p50_ms`、`ttft_p95_ms` 计算从发送请求到收到首个非空文本或推理片段的耗时。
+- `output_tokens_per_s` 使用服务端返回的生成 token 总数除以整轮墙钟时间，包含排队和首 token 等待。服务端未返回计数时为 null。`vectors_per_s` 和 `requests_per_s` 同样按整轮耗时计算。
+- 默认 `bypass` 模式每次使用不同输入并禁止读写缓存。`--cache` 使用非流式请求，首轮预热后重复同一输入，不会强行开启服务器缓存。结果标为 `repeat`，不能仅凭耗时断定命中。在无其他流量时对照 `./llmops/stack.sh opc logs --since 5m inference` 中的 POST 次数。不要分享原始日志。
+- `first_error` 和 `errors` 分别记录首次及后续请求错误。出现失败时退出码非零。使用专用测试环境，避免并发测试影响正在使用的服务。
+
+## 响应缓存
+
+在私有 `.env` 中配置。已有安装若没有 Redis 密码，先运行 `./llmops/stack.sh init-db`。
+
+```dotenv
+OPC_RESPONSE_CACHE=true
+ENTERPRISE_RESPONSE_CACHE=false
+CHAT_CACHE_TTL=3600
+EMBEDDING_CACHE_TTL=86400
+```
+
+TTL 单位为秒，设为 0 可禁用对应类型。更改后执行 `./llmops/stack.sh opc up -d --no-deps --force-recreate --wait litellm`，企业版替换部署名称。修改开关不会删除已有数据，旧条目会按原 TTL 过期。更换同名模型的权重后，应避免在旧缓存过期前复用相同模型 ID。
+
+普通非流式文本对话与向量结果按 API 密钥、团队及用户分区。不同用户应使用独立密钥。工具调用、工具历史、流式请求和带有 `metadata.sensitive=true` 的请求跳过缓存。客户端处理敏感内容时请发送 `Cache-Control: no-store`，或在请求体中设置 `"cache":{"no-cache":true,"no-store":true}`。系统不会自动识别所有敏感文本。
+
+缓存和限流共享 Redis 内存。响应中可能包含敏感内容，请限制管理员访问并监控内存。默认 noeviction 策略在内存不足时会拒绝写入，可能影响限流计数。关闭响应缓存后 Redis 仍用于协调。

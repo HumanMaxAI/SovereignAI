@@ -10,7 +10,7 @@ An open-source AI stack for enterprises and one-person companies (OPCs), spannin
 
 Start with the [LLMOps deployment guide](deploy/compose/README.md).
 
-Both profiles use Redis for shared rate-limit counters and gateway coordination. Response caching is disabled. Existing installations should run `./llmops/stack.sh init-db` to add the Redis password after updating the checkout.
+Both profiles use Redis for shared rate-limit counters and gateway coordination. Response caching defaults on for OPC and off for enterprise. See [local benchmarks and cache controls](docs/llmops-benchmark.md). Existing installations should run `./llmops/stack.sh init-db` to add the Redis password after updating the checkout.
 
 Both LLMOps profiles include PostgreSQL for LiteLLM virtual keys, user/team state, and usage records. Database initialization and schema migration run as separate container jobs; the database has no published host port.
 

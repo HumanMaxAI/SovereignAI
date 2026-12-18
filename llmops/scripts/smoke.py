@@ -10,6 +10,8 @@ def request(base, path, key=None, payload=None):
     headers = {"Content-Type": "application/json"}
     if key is not None:
         headers["Authorization"] = f"Bearer {key}"
+    if payload is not None and path in ("/v1/chat/completions", "/v1/embeddings"):
+        payload = dict(payload, cache={"no-cache": True, "no-store": True})
     data = None if payload is None else json.dumps(payload).encode()
     try:
         with urlopen(Request(base + path, data=data, headers=headers), timeout=300) as response:

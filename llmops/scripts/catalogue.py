@@ -56,6 +56,9 @@ def render(profile, catalogue, online):
         devices = list(catalogue.get("chat_gpus", ["0"]))
         services["inference"] = {**worker_settings(online), "deploy": reservation(devices)}
     config = (ROOT / "llmops/routing/litellm/config.yaml").read_text()
+    switch = "${OPC_RESPONSE_CACHE:-true}" if opc else "${ENTERPRISE_RESPONSE_CACHE:-false}"
+    env["RESPONSE_CACHE_ENABLED"] = switch
+    config = config.replace("RESPONSE_CACHE_ENABLED", switch)
     routes = []
     for name, entry in entries.items():
         kind = entry["type"]

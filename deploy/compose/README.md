@@ -111,7 +111,15 @@ This is an enterprise-host LLMOps baseline. Multi-host HA, TLS ingress, tenant i
 
 For an existing private environment run `./llmops/stack.sh init-db` before starting the updated stack. This adds a random `REDIS_PASSWORD` without rotating existing secrets. For a custom environment export `LLMOPS_ENV_FILE` first. Keep the generated 64-character hexadecimal format. Rendered Compose configuration and the Redis configuration file contain this password.
 
-Both profiles start a single authenticated Redis instance on the private coordination network. LiteLLM waits for authenticated PING and uses `general_settings.coordination_redis` for shared usage counters and rate limits. Configure limits per key, for example `"rpm_limit": 60` in a key generation request. No global quota is imposed. Response caching and Redis authentication caching are disabled.
+Both profiles start a single authenticated Redis instance on the private coordination network. LiteLLM waits for authenticated PING and uses `general_settings.coordination_redis` for shared usage counters and rate limits. Configure limits per key, for example `"rpm_limit": 60` in a key generation request. No global quota is imposed. Redis authentication caching remains disabled.
+
+## Response cache and benchmarks
+
+Set `OPC_RESPONSE_CACHE=true` or `ENTERPRISE_RESPONSE_CACHE=false` in the private environment file (shown defaults). Non-streaming text chat defaults to `CHAT_CACHE_TTL=3600` seconds and embeddings to `EMBEDDING_CACHE_TTL=86400`. Set either TTL to 0 to bypass that type. Recreate LiteLLM after changes. Existing entries retain their original expiry. Use a distinct model ID when changing weights.
+
+The gateway scopes entries by credential, team and user. Use separate keys for unrelated callers. Tool calls, tool history and streams bypass the response cache. Mark sensitive requests with `Cache-Control: no-store` or `metadata.sensitive=true`. Content is not automatically classified. Redis memory is shared with rate limiting. Monitor capacity before enabling enterprise caching.
+
+Run `./llmops/stack.sh opc benchmark --help` for local measurements. The default bypasses caching. Use `--cache` for repeated identical requests. See the [benchmark guide](../../docs/llmops-benchmark.md).
 
 Redis defaults to a 256 MiB container limit and 160 MB of Redis maxmemory. Tune `REDIS_MEMORY` and `REDIS_MAXMEMORY` together. The noeviction policy rejects writes under memory pressure. AOF and snapshots are disabled, so restarting Redis clears transient counters. PostgreSQL remains the durable store. Monitor rejected writes and verify outage behavior before relying on limits for enforcement. The enterprise Compose example does not provide Redis failover or TLS.
 
