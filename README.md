@@ -14,6 +14,8 @@ Both profiles use Redis for shared rate-limit counters and gateway coordination.
 
 Both LLMOps profiles include PostgreSQL for LiteLLM virtual keys, user/team state, and usage records. Database initialization and schema migration run as separate container jobs; the database has no published host port.
 
+Run `./llmops/stack.sh opc benchmark` against a running OPC stack to test all models sequentially, under concurrency and with repeated requests.
+
 ## Architecture
 
 | Layer | Module | Responsibility |

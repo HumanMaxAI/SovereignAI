@@ -59,6 +59,14 @@ LLMOPS_ONLINE=1 ./llmops/stack.sh opc down
 
 日常停止服务可执行 `./llmops/stack.sh opc down`。**请勿随意添加 `--volumes`**，该选项会删除本项目的模型缓存和数据库卷。
 
+## 一键性能测试
+
+在运行中的 OPC 上执行以下命令，自动测试所有模型的单路、并发和重复请求性能，最后汇总结果。
+
+```sh
+./llmops/stack.sh opc benchmark
+```
+
 ## 默认模型与 API
 
 调用时将下表中的模型 ID 填入请求的 `model` 字段。可通过 `GET /v1/models` 查看当前密钥可访问的模型。

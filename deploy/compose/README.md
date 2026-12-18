@@ -119,7 +119,7 @@ Set `OPC_RESPONSE_CACHE=true` or `ENTERPRISE_RESPONSE_CACHE=false` in the privat
 
 The gateway scopes entries by credential, team and user. Use separate keys for unrelated callers. Tool calls, tool history and streams bypass the response cache. Mark sensitive requests with `Cache-Control: no-store` or `metadata.sensitive=true`. Content is not automatically classified. Redis memory is shared with rate limiting. Monitor capacity before enabling enterprise caching.
 
-Run `./llmops/stack.sh opc benchmark --help` for local measurements. The default bypasses caching. Use `--cache` for repeated identical requests. See the [benchmark guide](../../docs/llmops-benchmark.md).
+Run `./llmops/stack.sh opc benchmark` for the full suite. Single and concurrent requests bypass caching. The repeat scenario reuses the same input. See the [benchmark guide](../../docs/llmops-benchmark.md).
 
 Redis defaults to a 256 MiB container limit and 160 MB of Redis maxmemory. Tune `REDIS_MEMORY` and `REDIS_MAXMEMORY` together. The noeviction policy rejects writes under memory pressure. AOF and snapshots are disabled, so restarting Redis clears transient counters. PostgreSQL remains the durable store. Monitor rejected writes and verify outage behavior before relying on limits for enforcement. The enterprise Compose example does not provide Redis failover or TLS.
 

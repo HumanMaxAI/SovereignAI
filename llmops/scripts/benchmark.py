@@ -1,5 +1,6 @@
-"""Measure local gateway latency and throughput. Output one JSON object per model."""
+"""Measure local gateway latency and throughput. Run all performance scenarios by default."""
 import argparse
+from http.client import HTTPException
 from concurrent.futures import ThreadPoolExecutor
 import json
 import math
@@ -40,11 +41,13 @@ def read_stream(lines, start):
 
 def measure(kind, model, args, nonce):
     embedding = kind == "embedding"
-    endpoint = "embeddings" if embedding else "chat/completions"
+    endpoint = {"embedding": "embeddings", "rerank": "rerank"}.get(kind, "chat/completions")
     payload = {"model": model}
     if not args.cache:
         payload["cache"] = {"no-cache": True, "no-store": True}
-    if embedding:
+    if kind == "rerank":
+        payload.update(query=f"fruit {nonce}", documents=["apple", "stone", "pear"], top_n=2)
+    elif embedding:
         payload["input"] = [f"Benchmark {nonce} document {i}" for i in range(args.batch)]
     else:
         payload.update(messages=[{"role": "user", "content": f"Test {nonce}. List the planets in order."}],
@@ -59,7 +62,10 @@ def measure(kind, model, args, nonce):
     start = time.perf_counter()
     first = tokens = None
     with urlopen(req, timeout=300) as response:
-        if embedding:
+        if kind == "rerank":
+            if not json.load(response)["results"]:
+                raise ValueError("missing ranking")
+        elif embedding:
             vectors = json.load(response)["data"]
             if len(vectors) != args.batch or not all(v["embedding"] for v in vectors):
                 raise ValueError("missing vectors")
@@ -85,7 +91,7 @@ def benchmark(kind, model, args):
             return measure(kind, model, args, nonce if args.cache else uuid.uuid4().hex[:8])
         except HTTPError as error:
             return f"HTTP {error.code}"
-        except (OSError, ValueError, KeyError, IndexError, TypeError) as error:
+        except (OSError, HTTPException, ValueError, KeyError, IndexError, TypeError, AttributeError) as error:
             return type(error).__name__
 
     first = run(None)
@@ -107,35 +113,68 @@ def benchmark(kind, model, args):
                   requests_per_s=round(len(good)/duration, 3))
     if kind == "embedding":
         report.update(batch=args.batch, vectors_per_s=round(len(good)*args.batch/duration, 2))
-    elif not args.cache:
+    elif kind != "rerank" and not args.cache:
         report.update(ttft_p50_ms=percentile(ttft, .5), ttft_p95_ms=percentile(ttft, .95),
                       output_tokens_per_s=round(sum(r[2] for r in good)/duration, 2)
                       if good and all(r[2] for r in good) else None)
     return report
 
 
-def main():
+def scenarios(kind, args):
+    if not args.suite:
+        yield "repeat" if args.cache else "custom", args
+        return
+    yield "single", args
+    parallel = vars(args).copy()
+    parallel.update(concurrency=2, batch=2 if kind == "embedding" else 1)
+    yield "concurrent", argparse.Namespace(**parallel)
+    if kind != "rerank":
+        yield "repeat", argparse.Namespace(**{**vars(args), "cache": True})
+
+
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--model", help="Exact configured model ID, defaults to all chat and embedding routes")
-    parser.add_argument("--runs", type=int, default=3)
-    parser.add_argument("--concurrency", type=int, default=1)
-    parser.add_argument("--tokens", type=int, default=32)
-    parser.add_argument("--batch", type=int, default=1)
-    parser.add_argument("--cache", action="store_true", help="Repeat identical non-streaming requests")
+    parser.add_argument("--model", help="Only benchmark this configured model ID")
+    parser.add_argument("--runs", type=int, default=2)
+    parser.add_argument("--concurrency", type=int)
+    parser.add_argument("--tokens", type=int, default=12)
+    parser.add_argument("--batch", type=int)
+    parser.add_argument("--cache", action="store_true", help="Only repeat identical non-streaming requests")
     parser.add_argument("--think", action="store_true", help="Enable Ollama thinking")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    args.suite = not args.cache and args.concurrency is None and args.batch is None
+    args.concurrency = 1 if args.concurrency is None else args.concurrency
+    args.batch = 1 if args.batch is None else args.batch
     if not (1 <= args.runs <= 1000 and 1 <= args.concurrency <= min(args.runs, 32)
             and 1 <= args.tokens <= 4096 and 1 <= args.batch <= 128):
         parser.error("Invalid runs (1-1000), concurrency (1-32, at most runs), tokens (1-4096) or batch (1-128)")
-    models = [(k, m) for k, m in catalogue() if k != "rerank" and (not args.model or args.model == m)]
+    if args.suite and args.runs < 2:
+        parser.error("The suite requires at least two runs. Use --concurrency 1 for a single request.")
+    models = [(k, m) for k, m in catalogue() if (not args.model or args.model == m)
+              and not (args.cache and k == "rerank")]
     if not models:
-        parser.error("No matching chat or embedding route")
-    failed = False
+        parser.error("No matching route for this scenario")
+    start = time.perf_counter()
+    passed = 0
+    failures = []
     for kind, model in models:
-        report = benchmark(kind, model, args)
-        print(json.dumps(report), flush=True)
-        failed |= bool(report["errors"] or report["first_error"])
-    return int(failed)
+        for scenario, settings in scenarios(kind, args):
+            print(f"[{model}] {scenario}", file=sys.stderr, flush=True)
+            report = benchmark(kind, model, settings)
+            report["scenario"] = scenario
+            if settings.cache:
+                ttl = "EMBEDDING_CACHE_TTL" if kind == "embedding" else "CHAT_CACHE_TTL"
+                report["cache_enabled"] = (os.getenv("RESPONSE_CACHE_ENABLED", "").lower() == "true"
+                                           and int(os.getenv(ttl, "0")) > 0)
+            print(json.dumps(report), flush=True)
+            if report["errors"] or report["first_error"]:
+                failures.append({"model": model, "scenario": scenario})
+            else:
+                passed += 1
+    print(json.dumps({"summary": {"models": len(models), "passed": passed, "failed": len(failures),
+                                  "failures": failures, "seconds": round(time.perf_counter() - start, 2)}}),
+          flush=True)
+    return int(bool(failures))
 
 
 if __name__ == "__main__":

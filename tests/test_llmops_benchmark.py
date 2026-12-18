@@ -1,4 +1,5 @@
 import io
+import json
 import os
 from types import SimpleNamespace
 import sys
@@ -61,3 +62,32 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(report["p50_ms"], 200)
         self.assertEqual(report["p95_ms"], 300)
         self.assertEqual(report["errors"], ["ValueError"])
+
+    def test_default_suite_covers_all_models_and_continues_after_failure(self):
+        routes = [("chat", "base"), ("reasoning", "reason"), ("embedding", "embed"),
+                  ("chat", "alternate"), ("rerank", "rank")]
+        calls = []
+
+        def record(kind, model, args):
+            calls.append((model, args.concurrency, args.batch, args.cache))
+            return {"errors": ["HTTP 500"] if len(calls) == 1 else [], "first_error": None}
+
+        with patch.object(benchmark, "catalogue", return_value=routes), patch.object(
+            benchmark, "benchmark", side_effect=record
+        ), patch("sys.stdout", new_callable=io.StringIO) as output, patch("sys.stderr", io.StringIO()):
+            self.assertEqual(benchmark.main([]), 1)
+        self.assertEqual(len(calls), 14)
+        self.assertIn(("embed", 2, 2, False), calls)
+        self.assertIn(("reason", 1, 1, True), calls)
+        self.assertEqual(calls[-1], ("rank", 2, 1, False))
+        summary = json.loads(output.getvalue().splitlines()[-1])["summary"]
+        self.assertEqual(summary["passed"], 13)
+        self.assertEqual(summary["failures"], [{"model": "base", "scenario": "single"}])
+
+    def test_single_scenario_override(self):
+        with patch.object(benchmark, "catalogue", return_value=[("chat", "base")]), patch.object(
+            benchmark, "benchmark", return_value={"errors": [], "first_error": None}
+        ) as run, patch("sys.stdout", io.StringIO()), patch("sys.stderr", io.StringIO()):
+            self.assertEqual(benchmark.main(["--cache"]), 0)
+            run.assert_called_once()
+            self.assertTrue(run.call_args.args[2].cache)
