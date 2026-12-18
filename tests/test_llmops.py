@@ -66,7 +66,7 @@ class ComposeContracts(unittest.TestCase):
         self.run_stack("init-db")
         self.assertEqual(upgraded, self.env_file.read_text())
 
-    def test_profiles_only_publish_gateway_and_pin_dhi_images(self):
+    def test_profiles_only_publish_gateway_and_pin_images(self):
         for profile in ("opc", "enterprise"):
             with self.subTest(profile=profile):
                 config = self.render(profile)
@@ -80,8 +80,10 @@ class ComposeContracts(unittest.TestCase):
                 self.assertTrue(config["networks"]["inference"]["internal"])
                 self.assertEqual(set(services["inference"]["networks"]), {"inference"})
                 for service in services.values():
-                    self.assertRegex(service["image"], r"^dhi.io/.+@sha256:[a-f0-9]{64}$")
-                    self.assertEqual(service["user"], "70:70" if service in (services["postgres"], services["postgres-init"]) else "65532:65532")
+                    database = service in (services["postgres"], services["postgres-init"])
+                    prefix = r"^(docker.io/library/)?postgres:19[.]0-trixie" if database else r"^dhi[.]io/.+"
+                    self.assertRegex(service["image"], prefix + r"@sha256:[a-f0-9]{64}$")
+                    self.assertEqual(service["user"], "999:999" if database else "65532:65532")
                     self.assertEqual(service["cap_drop"], ["ALL"])
 
     def test_provisioning_egress_is_opt_in_and_only_for_inference(self):
@@ -147,6 +149,18 @@ class ComposeContracts(unittest.TestCase):
         entry["gpus"] = ["2", "3"]
         path.write_text(json.dumps({"enterprise": {"custom": entry}}))
         self.assertIn("inference-custom", self.render("enterprise")["services"])
+
+    def test_pg19_separates_old_data_and_blocks_unmigrated_environments(self):
+        services = self.render("opc")["services"]
+        self.assertEqual(services["postgres"]["volumes"][0]["source"], "postgres19-data")
+        self.assertEqual(services["postgres-init"]["environment"]["POSTGRES19_READY"], "1")
+        self.env.pop("POSTGRES19_READY", None)
+        self.env_file.write_text(self.env_file.read_text().replace("POSTGRES19_READY=1", ""))
+        self.assertEqual(self.render("opc")["services"]["postgres-init"]["environment"]["POSTGRES19_READY"], "0")
+        script = ROOT / "llmops/routing/litellm/postgres-init.sh"
+        result = subprocess.run(["sh", str(script)], env={}, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("migration required", result.stderr)
 
     def test_missing_master_key_fails_closed(self):
         self.env_file.write_text("VLLM_API_KEY=test-only-key\n")

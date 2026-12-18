@@ -12,6 +12,8 @@ Each project runs LiteLLM, PostgreSQL and one or more inference containers. Two 
 
 Run these commands from the repository root. Profiles use separate project names and volumes but both bind host port 4000 by default. Stop one before starting the other, or configure separate environment files and ports.
 
+**Upgrading from PostgreSQL 18?** Follow the [migration guide](../../docs/postgresql-19.md) before starting services. Keep your private environment and original volume.
+
 ## Initialize
 
 ```sh
@@ -114,7 +116,7 @@ This is an enterprise-host LLMOps baseline. Multi-host HA, TLS ingress, tenant i
 
 Only LiteLLM publishes a loopback port. Inference has no host ports and uses an internal Docker network. `LLMOPS_ONLINE=1` adds a provisioning bridge to inference for downloads; remove it afterward. LiteLLM's gateway bridge also permits outbound traffic, so Compose networks are not a complete enterprise egress firewall. Container peers on a network and host administrators remain trusted.
 
-LiteLLM and inference run as UID/GID 65532; PostgreSQL and its initialization job use the DHI postgres UID/GID 70. All workloads drop Linux capabilities and prohibit new privileges. Model/cache data uses named volumes. Telemetry is disabled through component settings; network isolation remains the stronger inference control. There is no required external model provider or cloud fallback.
+LiteLLM and inference run as UID/GID 65532; PostgreSQL and its initialization job use UID/GID 999. All workloads drop Linux capabilities and prohibit new privileges. Model/cache data uses named volumes. Telemetry is disabled through component settings; network isolation remains the stronger inference control. There is no required external model provider or cloud fallback.
 
 PostgreSQL is required and runs locally; no telemetry collector is required. Future required upper-layer services must also run as containers in the OPC profile. Stop workloads before consistent volume backups and protect Ollama's registry key material. Do not use `down --volumes` unless intentionally deleting models/data. A single machine remains one failure domain.
 
@@ -135,9 +137,9 @@ curl http://127.0.0.1:4000/key/generate \
   -d '{"models":["qwen3.5:2b"],"duration":"30d","key_alias":"my-app"}'
 ```
 
-`postgres-data` persists under the selected Compose project. PostgreSQL listens only on the internal `database` network; inference is not attached to it. The `postgres` administrator initializes a dedicated `litellm` role with no superuser, create-role, or create-database privilege. That role owns only the application database and can migrate its schema. The connection uses SCRAM password authentication over the isolated Docker bridge; enterprise installations needing transport encryption must add PostgreSQL TLS or use an approved TLS database endpoint.
+`postgres19-data` persists under the selected Compose project. PostgreSQL listens only on the internal `database` network; inference is not attached to it. The `postgres` administrator initializes a dedicated `litellm` role with no superuser, create-role, or create-database privilege. That role owns only the application database and can migrate its schema. The connection uses SCRAM password authentication over the isolated Docker bridge; enterprise installations needing transport encryption must add PostgreSQL TLS or use an approved TLS database endpoint.
 
-Startup order is PostgreSQL healthy → role initialization succeeds → LiteLLM migration succeeds → gateway starts. DHI's PostgreSQL entrypoint does not run an `initdb.d` directory, so the role job explicitly connects using the bundled `psql`. Role initialization is idempotent and does not silently rotate existing passwords. The migration job uses the pinned gateway image with `--skip_server_startup`; serving instances set `DISABLE_SCHEMA_UPDATE=true`. After changing the LiteLLM image, explicitly rerun migrations before starting the new gateway:
+Startup order is PostgreSQL healthy → role initialization succeeds → LiteLLM migration succeeds → gateway starts. The role job explicitly connects using the bundled `psql`. Role initialization is idempotent and does not silently rotate existing passwords. The migration job uses the pinned gateway image with `--skip_server_startup`; serving instances set `DISABLE_SCHEMA_UPDATE=true`. After changing the LiteLLM image, explicitly rerun migrations before starting the new gateway:
 
 ```sh
 ./llmops/stack.sh opc stop litellm
@@ -199,4 +201,4 @@ Temporary acceptance containers, test volumes, keys, and private backups were re
 - [Compose merge/path rules](https://docs.docker.com/compose/how-tos/multiple-compose-files/merge/) and [GPU reservations](https://docs.docker.com/compose/how-tos/gpu-support/)
 - [DHI LiteLLM](https://hub.docker.com/hardened-images/catalog/dhi/litellm/guides), [DHI Ollama](https://hub.docker.com/hardened-images/catalog/dhi/ollama/guides), and [DHI vLLM](https://hub.docker.com/hardened-images/catalog/dhi/vllm-openai/guides) runtime contracts
 - [LiteLLM configuration](https://docs.litellm.ai/docs/proxy/configs), [Ollama provider](https://docs.litellm.ai/docs/providers/ollama), and [health endpoints](https://docs.litellm.ai/docs/proxy/health)
-- [DHI PostgreSQL](https://hub.docker.com/hardened-images/catalog/dhi/postgres/guides), [LiteLLM database migrations](https://docs.litellm.ai/docs/proxy/database_migrations), and [virtual keys](https://docs.litellm.ai/docs/proxy/virtual_keys)
+- [PostgreSQL Docker Official Image](https://hub.docker.com/_/postgres), [LiteLLM database migrations](https://docs.litellm.ai/docs/proxy/database_migrations), and [virtual keys](https://docs.litellm.ai/docs/proxy/virtual_keys)

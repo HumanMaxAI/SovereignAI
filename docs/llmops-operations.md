@@ -1,6 +1,6 @@
 # LLMOps operations
 
-The existing Compose profiles now expose operator commands through `llmops/stack.sh`. PostgreSQL tools and the inference probe execute inside their existing DHI containers. The backup orchestration helper requires host Python 3.12 or newer; it installs no packages and runs no host database service.
+The existing Compose profiles now expose operator commands through `llmops/stack.sh`. PostgreSQL tools and the inference probe execute inside their existing containers. The backup orchestration helper requires host Python 3.12 or newer; it installs no packages and runs no host database service.
 
 ## Preflight and smoke checks
 

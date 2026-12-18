@@ -6,6 +6,8 @@ An open-source AI stack for enterprises and one-person companies (OPCs), spannin
 
 **Status:** LLMOps Compose files are implemented for Ollama + LiteLLM and vLLM + LiteLLM. The OPC CPU profile passed live inference checks, including restart without inference provisioning egress. The vLLM profile still needs NVIDIA target-hardware validation. Layers 3–6 and Kubernetes deployment remain design scaffolds.
 
+**Existing PostgreSQL 18 installations** must [migrate to PostgreSQL 19](docs/postgresql-19.md) before startup.
+
 Start with the [LLMOps deployment guide](deploy/compose/README.md).
 
 Both LLMOps profiles include PostgreSQL for LiteLLM virtual keys, user/team state, and usage records. Database initialization and schema migration run as separate container jobs; the database has no published host port.
