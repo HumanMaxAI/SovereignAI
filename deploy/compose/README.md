@@ -1,6 +1,6 @@
 # LLMOps with Docker Compose
 
-Each project runs LiteLLM, PostgreSQL and one or more inference containers. Two one-shot jobs, `postgres-init` and `litellm-migrate`, prepare the application role and schema before the gateway starts. Choose exactly one backend overlay: OPC uses Ollama; enterprise uses vLLM. Both include PostgreSQL. Use the model ID returned by `GET /v1/models` in OpenAI-compatible requests.
+Each project runs LiteLLM, PostgreSQL, Redis and one or more inference containers. Two one-shot jobs, `postgres-init` and `litellm-migrate`, prepare the application role and schema before the gateway starts. Choose exactly one backend overlay: OPC uses Ollama; enterprise uses vLLM. Both include PostgreSQL. Use the model ID returned by `GET /v1/models` in OpenAI-compatible requests.
 
 ## Requirements
 
@@ -107,16 +107,27 @@ vLLM health uses `/health`; LiteLLM waits for the inference service to become he
 
 This is an enterprise-host LLMOps baseline. Multi-host HA, TLS ingress, tenant isolation, operator identity, credential rotation, and deployment-specific egress enforcement require further implementation before broader enterprise exposure. Kubernetes packaging remains future work.
 
+## Redis coordination
+
+For an existing private environment run `./llmops/stack.sh init-db` before starting the updated stack. This adds a random `REDIS_PASSWORD` without rotating existing secrets. For a custom environment export `LLMOPS_ENV_FILE` first. Keep the generated 64-character hexadecimal format. Rendered Compose configuration and the Redis configuration file contain this password.
+
+Both profiles start a single authenticated Redis instance on the private coordination network. LiteLLM waits for authenticated PING and uses `general_settings.coordination_redis` for shared usage counters and rate limits. Configure limits per key, for example `"rpm_limit": 60` in a key generation request. No global quota is imposed. Response caching and Redis authentication caching are disabled.
+
+Redis defaults to a 256 MiB container limit and 160 MB of Redis maxmemory. Tune `REDIS_MEMORY` and `REDIS_MAXMEMORY` together. The noeviction policy rejects writes under memory pressure. AOF and snapshots are disabled, so restarting Redis clears transient counters. PostgreSQL remains the durable store. Monitor rejected writes and verify outage behavior before relying on limits for enforcement. The enterprise Compose example does not provide Redis failover or TLS.
+
+Check connectivity with `./llmops/stack.sh opc exec -T redis redis-cli -e ping`. The gateway smoke test also checks authenticated connectivity. Replace `opc` with `enterprise` as needed.
+
 ## Network and data boundaries
 
 ```text
 127.0.0.1:4000 → LiteLLM → internal inference network → Ollama or vLLM
-                      └→ internal database network → PostgreSQL
+                      ├→ internal database network → PostgreSQL
+                      └→ internal coordination network → Redis
 ```
 
 Only LiteLLM publishes a loopback port. Inference has no host ports and uses an internal Docker network. `LLMOPS_ONLINE=1` adds a provisioning bridge to inference for downloads; remove it afterward. LiteLLM's gateway bridge also permits outbound traffic, so Compose networks are not a complete enterprise egress firewall. Container peers on a network and host administrators remain trusted.
 
-LiteLLM and inference run as UID/GID 65532; PostgreSQL and its initialization job use UID/GID 999. All workloads drop Linux capabilities and prohibit new privileges. Model/cache data uses named volumes. Telemetry is disabled through component settings; network isolation remains the stronger inference control. There is no required external model provider or cloud fallback.
+LiteLLM, Redis and inference run as UID/GID 65532; PostgreSQL and its initialization job use UID/GID 999. All workloads drop Linux capabilities and prohibit new privileges. Model/cache data uses named volumes. Telemetry is disabled through component settings; network isolation remains the stronger inference control. There is no required external model provider or cloud fallback.
 
 PostgreSQL is required and runs locally; no telemetry collector is required. Future required upper-layer services must also run as containers in the OPC profile. Stop workloads before consistent volume backups and protect Ollama's registry key material. Do not use `down --volumes` unless intentionally deleting models/data. A single machine remains one failure domain.
 

@@ -21,13 +21,13 @@ case "$MODE" in
         [ -f "$ENV_FILE" ] || { echo "Run $0 init first." >&2; exit 1; }
         command -v openssl >/dev/null
         chmod 600 "$ENV_FILE"
-        for NAME in POSTGRES_PASSWORD LITELLM_DB_PASSWORD LITELLM_SALT_KEY; do
+        for NAME in POSTGRES_PASSWORD LITELLM_DB_PASSWORD LITELLM_SALT_KEY REDIS_PASSWORD; do
             if ! grep -q "^${NAME}=" "$ENV_FILE"; then
                 VALUE=$(openssl rand -hex 32)
                 printf '\n%s=%s\n' "$NAME" "$VALUE" >> "$ENV_FILE"
             fi
         done
-        echo "Added missing database secrets; existing credentials preserved."
+        echo "Added missing database and Redis secrets; existing credentials preserved."
         exit 0
         ;;
     init)
@@ -41,6 +41,7 @@ case "$MODE" in
         INFERENCE_KEY=$(openssl rand -hex 32)
         DATABASE_ADMIN_PASSWORD=$(openssl rand -hex 32)
         DATABASE_APP_PASSWORD=$(openssl rand -hex 32)
+        REDIS_SECRET=$(openssl rand -hex 32)
         DATABASE_SALT=$(openssl rand -hex 32)
         umask 077
         # noclobber also prevents overwriting a file created concurrently.
@@ -49,6 +50,7 @@ case "$MODE" in
             { cat "$DEPLOY/.env.example"
               printf '\nLITELLM_MASTER_KEY=sk-%s\n' "$GATEWAY_KEY"
               printf 'VLLM_API_KEY=sk-%s\n' "$INFERENCE_KEY"
+              printf 'REDIS_PASSWORD=%s\n' "$REDIS_SECRET"
               printf 'POSTGRES_PASSWORD=%s\n' "$DATABASE_ADMIN_PASSWORD"
               printf 'LITELLM_DB_PASSWORD=%s\n' "$DATABASE_APP_PASSWORD"
               printf 'LITELLM_SALT_KEY=%s\n' "$DATABASE_SALT"

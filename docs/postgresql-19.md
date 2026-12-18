@@ -19,7 +19,7 @@ If you already updated the checkout, return to the previously deployed release f
 
 ## Restore into a new volume
 
-Update the checkout. Keep the same environment file and remove any PostgreSQL 18 image override. Check that this project's `postgres19-data` volume does not already contain data. Run each command separately and stop on any failure. The one-off flag initializes the application role without enabling the gateway.
+Update the checkout. Run `./llmops/stack.sh init-db` to add the Redis password. Keep the same environment file and remove any PostgreSQL 18 image override. Check that this project's `postgres19-data` volume does not already contain data. Run each command separately and stop on any failure. The one-off flag initializes the application role without enabling the gateway.
 
 ```sh
 ./llmops/stack.sh opc up -d --wait postgres

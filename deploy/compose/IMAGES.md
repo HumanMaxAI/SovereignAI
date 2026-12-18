@@ -1,15 +1,16 @@
 # LLMOps image inventory
 
-[images.lock.env](images.lock.env) is the authoritative image selection file. LiteLLM, Ollama and vLLM use DHI. The PostgreSQL 19.0 Debian 13 tags were unavailable in the DHI registry during this upgrade, so the database and role initializer share the [Docker Official Image](https://hub.docker.com/_/postgres). Its locked OCI index includes linux/amd64 and linux/arm64. Recheck DHI availability on updates and validate UID, volume ownership, initialization and backup behavior before switching.
+[images.lock.env](images.lock.env) is the authoritative image selection file. LiteLLM, Ollama, Redis and vLLM use DHI. The PostgreSQL 19.0 Debian 13 tags were unavailable in the DHI registry during this upgrade, so the database and role initializer share the [Docker Official Image](https://hub.docker.com/_/postgres). Its locked OCI index includes linux/amd64 and linux/arm64. Recheck DHI availability on updates and validate UID, volume ownership, initialization and backup behavior before switching.
 
 | Component | Selected tag | Runtime contract |
 | --- | --- | --- |
 | LiteLLM | `dhi.io/litellm:1.110.0-debian13` | Nonroot; port 4000; Python `/opt/litellm/bin/python` |
 | Ollama | `dhi.io/ollama:0.40.13-debian13` | Nonroot; `/usr/bin/ollama`; CPU; persistent `/home/ollama` |
 | vLLM | `dhi.io/vllm-openai:0.33.0-debian13` | Nonroot; `vllm serve`; NVIDIA/CUDA 13.0; Python `/opt/venv/bin/python`; cache `/home/nonroot/.cache` |
+| Redis | `dhi.io/redis:8.8.6-debian13` | UID/GID 65532, internal port 6379, redis-server and redis-cli, ephemeral counters |
 | PostgreSQL | `docker.io/library/postgres:19.0-trixie` | UID/GID 999; internal port 5432; persistent `/var/lib/postgresql`; bundled `psql`, `pg_dump`, and `pg_isready` |
 
-Registry resolution is verified for all four images. LiteLLM, Ollama, and PostgreSQL startup, CPU inference, database migrations, virtual keys, persistence across container recreation, and logical database backup/restore were verified on linux/arm64 through Docker Desktop on 2026-11-21. vLLM GPU execution remains unverified. Multi-platform image availability does not imply GPU acceleration on every host.
+Registry resolution is verified for all five images. LiteLLM, Ollama, and PostgreSQL startup, CPU inference, database migrations, virtual keys, persistence across container recreation, and logical database backup/restore were verified on linux/arm64 through Docker Desktop on 2026-11-21. vLLM GPU execution remains unverified. Multi-platform image availability does not imply GPU acceleration on every host.
 
 For updates, inspect the image manifests/runtime definition, review SBOMs, signatures/attestations and scan results, update exact digests, and run configuration tests plus live inference checks. Internal mirrors must preserve artifact digests and runtime contracts. Credentials are required for DHI pulls; see [DHI usage](https://docs.docker.com/dhi/how-to/use/).
 

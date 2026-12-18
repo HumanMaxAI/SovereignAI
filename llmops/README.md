@@ -6,7 +6,7 @@ Layers 1 and 2 provide the shared model-serving foundation.
 - `inference/ollama/`: individual and OPC inference integration.
 - `routing/litellm/`: unified model access and routing integration.
 
-The Compose implementation runs LiteLLM with a shared CPU Ollama server for OPC or a dedicated NVIDIA GPU vLLM worker per enterprise model. See the [model catalogue](../deploy/compose/README.md#model-catalogue). Inference, LiteLLM, and PostgreSQL use digest-pinned Docker Hardened Images. PostgreSQL provides persistent gateway state; separate one-shot containers initialize the application role and migrate the schema.
+The Compose implementation runs LiteLLM with a shared CPU Ollama server for OPC or a dedicated NVIDIA GPU vLLM worker per enterprise model. See the [model catalogue](../deploy/compose/README.md#model-catalogue). Inference, LiteLLM and Redis use digest-pinned Docker Hardened Images. Redis coordinates gateway rate limits. PostgreSQL uses the pinned Docker Official Image. PostgreSQL provides persistent gateway state; separate one-shot containers initialize the application role and migrate the schema.
 
 Start with the [deployment guide](../deploy/compose/README.md). `stack.sh` assembles the Compose files; it runs no host inference process. `scripts/smoke.py` runs inside the gateway container to check authentication, routing, and a real model completion.
 

@@ -61,7 +61,7 @@ class ComposeContracts(unittest.TestCase):
         self.run_stack("init-db")
         upgraded = self.env_file.read_text()
         self.assertTrue(upgraded.startswith(original))
-        for name in ("POSTGRES_PASSWORD", "LITELLM_DB_PASSWORD", "LITELLM_SALT_KEY"):
+        for name in ("POSTGRES_PASSWORD", "LITELLM_DB_PASSWORD", "LITELLM_SALT_KEY", "REDIS_PASSWORD"):
             self.assertRegex(upgraded, name + r"=[a-f0-9]{64}")
         self.run_stack("init-db")
         self.assertEqual(upgraded, self.env_file.read_text())
@@ -71,7 +71,7 @@ class ComposeContracts(unittest.TestCase):
             with self.subTest(profile=profile):
                 config = self.render(profile)
                 services = config["services"]
-                expected = {"inference", "litellm", "postgres", "postgres-init", "litellm-migrate"}
+                expected = {"redis", "inference", "litellm", "postgres", "postgres-init", "litellm-migrate"}
                 if profile == "enterprise":
                     expected.update({"inference-reasoning", "inference-embedding", "inference-reranking"})
                 self.assertEqual(set(services), expected)
@@ -162,6 +162,39 @@ class ComposeContracts(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("migration required", result.stderr)
 
+    def test_redis_is_private_authenticated_and_scoped_to_coordination(self):
+        for profile in ("opc", "enterprise"):
+            config = self.render(profile, online=True)
+            services = config["services"]
+            redis = services["redis"]
+            gateway = services["litellm"]
+            self.assertTrue(config["networks"]["coordination"]["internal"])
+            self.assertEqual(set(redis["networks"]), {"coordination"})
+            self.assertNotIn("ports", redis)
+            self.assertEqual(int(redis["mem_limit"]), 256 * 1024**2)
+            self.assertEqual(redis["healthcheck"]["test"], ["CMD", "redis-cli", "-e", "ping"])
+            self.assertEqual(gateway["depends_on"]["redis"]["condition"], "service_healthy")
+            password = redis["environment"]["REDISCLI_AUTH"]
+            self.assertRegex(password, r"^[a-f0-9]{64}$")
+            self.assertTrue(password == gateway["environment"]["REDIS_PASSWORD"])
+            self.assertTrue(password not in str(redis["command"]))
+            self.assertTrue(password in config["configs"]["redis-conf"]["content"])
+            for name, service in services.items():
+                if name not in ("redis", "litellm"):
+                    self.assertNotIn("coordination", service["networks"])
+                    self.assertTrue(password not in str(service))
+            routes = config["configs"]["routes"]["content"]
+            self.assertIn("coordination_redis:", routes)
+            self.assertIn("password: os.environ/REDIS_PASSWORD", routes)
+            self.assertIn("  cache: false", routes)
+            self.assertTrue(password not in routes)
+
+    def test_missing_redis_password_blocks_startup(self):
+        self.env.pop("REDIS_PASSWORD", None)
+        lines = self.env_file.read_text().splitlines(keepends=True)
+        self.env_file.write_text("".join(line for line in lines if not line.startswith("REDIS_PASSWORD=")))
+        self.assertNotEqual(self.run_stack("opc", "config", "--quiet", check=False).returncode, 0)
+
     def test_missing_master_key_fails_closed(self):
         self.env_file.write_text("VLLM_API_KEY=test-only-key\n")
         self.assertNotEqual(self.run_stack("opc", "config", "--quiet", check=False).returncode, 0)
@@ -209,7 +242,7 @@ class ComposeContracts(unittest.TestCase):
                 self.assertEqual(migration["environment"]["DISABLE_SCHEMA_UPDATE"], "false")
                 self.assertEqual(gateway["environment"]["DATABASE_URL"], migration["environment"]["DATABASE_URL"])
                 self.assertIn("postgresql://litellm:", gateway["environment"]["DATABASE_URL"])
-                for secret in ("POSTGRES_PASSWORD", "LITELLM_DB_PASSWORD", "LITELLM_SALT_KEY"):
+                for secret in ("POSTGRES_PASSWORD", "LITELLM_DB_PASSWORD", "LITELLM_SALT_KEY", "REDIS_PASSWORD"):
                     self.assertIn(secret+"=", self.env_file.read_text())
 
 

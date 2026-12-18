@@ -15,7 +15,7 @@ SovereignAI 是面向企业和一人公司（OPC）的开源 AI 技术栈。你�
 | 模型来源 | Ollama 官方仓库 | Hugging Face Hub |
 | 适用场景 | 本地开发、个人或小团队使用 | 在专用 GPU 主机上部署和验证模型服务 |
 
-两种部署均使用 LiteLLM 和 PostgreSQL。默认只有网关监听宿主机的 `127.0.0.1:4000`。推理服务和数据库分别接入独立的内部网络，不向宿主机发布端口。数据库保存虚拟密钥、用户、团队和用量记录。独立的一次性容器负责初始化数据库角色和迁移表结构。
+两种部署均使用 LiteLLM、PostgreSQL 和 Redis。Redis 通过独立内部网络连接网关，共享限流计数和协调状态，默认关闭模型响应缓存。默认只有网关监听宿主机的 `127.0.0.1:4000`。推理服务和数据库分别接入独立的内部网络，不向宿主机发布端口。数据库保存虚拟密钥、用户、团队和用量记录。独立的一次性容器负责初始化数据库角色和迁移表结构。
 
 **已有 PostgreSQL 18 数据的用户**请先按[升级指南](docs/postgresql-19.md)备份并迁移至 PostgreSQL 19，保留原数据卷和密钥。新安装可直接按下面的步骤初始化。
 
@@ -23,11 +23,11 @@ SovereignAI 是面向企业和一人公司（OPC）的开源 AI 技术栈。你�
 
 准备 Docker Engine 或 Docker Desktop、Docker Compose 2.24 及以上版本、POSIX Shell、OpenSSL 和 Python 3.12 及以上版本。宿主机上的 Python 用于生成部署配置和执行运维命令，推理、网关和数据库均在容器中运行。
 
-默认模型权重共约 9 GB，另需预留容器镜像和数据卷空间。Ollama 的内存上限为 5500 MiB，默认一次加载一个模型。切换模型时需要等待加载，整机还需为 LiteLLM、PostgreSQL 和操作系统预留内存。
+默认模型权重共约 9 GB，另需预留容器镜像和数据卷空间。Ollama 的内存上限为 5500 MiB，默认一次加载一个模型。切换模型时需要等待加载，整机还需为 LiteLLM、PostgreSQL、Redis 和操作系统预留内存。
 
 ### 1. 初始化
 
-在仓库根目录执行以下命令。已有 `deploy/compose/.env` 时跳过 `init`。
+在仓库根目录执行以下命令。已有 `deploy/compose/.env` 时跳过 `init`，改用 `./llmops/stack.sh init-db` 补齐 Redis 密码。该命令保留现有密钥。
 
 ```sh
 docker login dhi.io

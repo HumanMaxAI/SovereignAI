@@ -10,6 +10,7 @@ services:
     command: ["--config", "/etc/sovereignai/litellm.yaml", "--host", "0.0.0.0", "--port", "4000"]
     environment:
       <<: *litellm-database-environment
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Run llmops/stack.sh init-db}
       DISABLE_SCHEMA_UPDATE: "true"
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?Run llmops/stack.sh init}
       LITELLM_LOCAL_MODEL_COST_MAP: "True"
@@ -27,7 +28,10 @@ services:
       - gateway
       - inference
       - database
+      - coordination
     depends_on:
+      redis:
+        condition: service_healthy
       inference:
         condition: service_healthy
       postgres:
@@ -45,6 +49,32 @@ services:
     mem_limit: 2g
     cpus: 2
     pids_limit: 256
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+
+  redis:
+    image: ${REDIS_IMAGE:?Load images.lock.env}
+    user: "65532:65532"
+    restart: unless-stopped
+    command: ["redis-server", "/etc/sovereignai/redis.conf"]
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?Run llmops/stack.sh init-db}
+    configs:
+      - source: redis-conf
+        target: /etc/sovereignai/redis.conf
+    networks: [coordination]
+    healthcheck:
+      test: ["CMD", "redis-cli", "-e", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: ${REDIS_MEMORY:-256m}
+    cpus: 1
+    pids_limit: 64
     logging:
       driver: json-file
       options: {max-size: "10m", max-file: "3"}
@@ -132,6 +162,8 @@ services:
 
 networks:
   gateway: {}
+  coordination:
+    internal: true
   inference:
     internal: true
   database:
@@ -139,3 +171,13 @@ networks:
 
 volumes:
   postgres19-data: {}
+
+configs:
+  redis-conf:
+    content: |
+      protected-mode yes
+      requirepass "${REDIS_PASSWORD:?Run llmops/stack.sh init-db}"
+      maxmemory ${REDIS_MAXMEMORY:-160mb}
+      maxmemory-policy noeviction
+      save ""
+      appendonly no
