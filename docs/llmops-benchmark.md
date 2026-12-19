@@ -60,3 +60,5 @@ TTL 单位为秒，设为 0 可禁用对应类型。更改后执行 `./llmops/st
 普通非流式文本对话与向量结果按 API 密钥、团队及用户分区。不同用户应使用独立密钥。工具调用、工具历史、流式请求和带有 `metadata.sensitive=true` 的请求跳过缓存。客户端处理敏感内容时请发送 `Cache-Control: no-store`，或在请求体中设置 `"cache":{"no-cache":true,"no-store":true}`。系统不会自动识别所有敏感文本。
 
 缓存和限流共享 Redis 内存。响应中可能包含敏感内容，请限制管理员访问并监控内存。默认 noeviction 策略在内存不足时会拒绝写入，可能影响限流计数。关闭响应缓存后 Redis 仍用于协调。
+
+终端和[评测报告](../evaluation/README.md)中的 `usage` 显示输入、输出和总 token。用 `run_id` 可查询 PostgreSQL 历史。

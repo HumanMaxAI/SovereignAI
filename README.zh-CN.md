@@ -59,6 +59,12 @@ LLMOPS_ONLINE=1 ./llmops/stack.sh opc down
 
 日常停止服务可执行 `./llmops/stack.sh opc down`。**请勿随意添加 `--volumes`**，该选项会删除本项目的模型缓存和数据库卷。
 
+## 模型评测接口
+
+使用 `./llmops/stack.sh opc eval --export` 导出不含密钥的 [AI Verify Moonshot 端点配置](evaluation/moonshot/README.md)。运行 `./llmops/stack.sh opc eval` 可通过 LiteLLM 发送一条连通性样例，不会启动完整评测集。
+
+[评测模块](evaluation/README.md)统一记录输入、输出、总 token 和缓存命中次数。运行 `./llmops/stack.sh opc eval history` 查看历史。
+
 ## 一键性能测试
 
 在运行中的 OPC 上执行以下命令，自动测试所有模型的单路、并发和重复请求性能，最后汇总结果。

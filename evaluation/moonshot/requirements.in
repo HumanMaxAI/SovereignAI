@@ -1,0 +1,2 @@
+aiverify-moonshot==0.7.6
+openai>=1.80,<2

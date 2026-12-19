@@ -48,16 +48,18 @@ class BenchmarkTests(unittest.TestCase):
                             b'data: {"choices":[{"delta":{"content":"hello"}}]}\n'
                             b'data: {"usage":{"completion_tokens":7}}\ndata: [DONE]\n')
         with patch.object(benchmark.time, "perf_counter", return_value=12):
-            self.assertEqual(benchmark.read_stream(events, 10), (2, 7))
+            self.assertEqual(benchmark.read_stream(events, 10), (2, {"completion_tokens": 7}))
         with self.assertRaises(ValueError):
             benchmark.read_stream([], 10)
 
     def test_exclude_first_and_report_errors(self):
-        args = SimpleNamespace(cache=False, concurrency=1, runs=3, batch=2)
+        args = SimpleNamespace(cache=False, concurrency=1, runs=3, batch=2, think=False)
         with patch.object(benchmark, "measure", side_effect=[
-            (10, None, None), (0.2, None, None), (0.3, None, None), ValueError("private")
+            (10, None, {"total_tokens": 10}, None), (0.2, None, {"total_tokens": 2}, None),
+            (0.3, None, {"total_tokens": 3}, None), ValueError("private")
         ]):
             report = benchmark.benchmark("embedding", "embed", args)
+        self.assertEqual(report["usage"]["total_tokens"], 15)
         self.assertEqual(report["first_request_ms"], 10000)
         self.assertEqual(report["p50_ms"], 200)
         self.assertEqual(report["p95_ms"], 300)
