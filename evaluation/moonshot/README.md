@@ -33,3 +33,5 @@ moonshot (一次性容器) → evaluation 内网 → LiteLLM /v1 → Ollama 或 
 每次检查从网关签发一把只允许访问目标模型的临时密钥，由宿主机脚本通过标准输入交给容器，并在结束时尝试撤销。若进程遭强制终止，密钥最长有效 15 分钟。端点禁用响应缓存，OPC 样例关闭 thinking。请求会计入 LiteLLM 用量。
 
 输出为 JSON。成功退出表示连接器收到了非空回复。`exact_match` 单独表示去除首尾空白后是否等于 `OK`。`elapsed_ms` 包含推理服务加载模型的时间。此结果不代表模型质量、安全性或合规性评分。性能测试另见 [benchmark](../../docs/llmops-benchmark.md)。
+
+终端和[评测报告](../README.md)中的 `usage` 显示输入、输出和总 token。用 `run_id` 可查询 PostgreSQL 历史。

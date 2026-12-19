@@ -80,7 +80,7 @@ def probe(profile, config):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("profile", choices=["opc", "enterprise"])
     parser.add_argument("--model", help="Configured chat or reasoning model ID")
     parser.add_argument("--export", action="store_true", help="Only print Moonshot endpoint JSON without a key")

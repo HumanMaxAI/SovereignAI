@@ -31,7 +31,7 @@ def read_stream(lines, start):
             if first is None and (delta.get("content") or delta.get("reasoning_content")):
                 first = time.perf_counter() - start
         if obj.get("usage"):
-            tokens = obj["usage"].get("completion_tokens")
+            tokens = obj["usage"]
     else:
         raise ValueError("incomplete stream")
     if first is None:
@@ -62,19 +62,23 @@ def measure(kind, model, args, nonce):
     start = time.perf_counter()
     first = tokens = None
     with urlopen(req, timeout=300) as response:
+        call_id = response.headers.get("x-litellm-call-id")
+        if kind == "rerank" or embedding or args.cache:
+            body = json.load(response)
+            tokens = body.get("usage")
         if kind == "rerank":
-            if not json.load(response)["results"]:
+            if not body["results"]:
                 raise ValueError("missing ranking")
         elif embedding:
-            vectors = json.load(response)["data"]
+            vectors = body["data"]
             if len(vectors) != args.batch or not all(v["embedding"] for v in vectors):
                 raise ValueError("missing vectors")
         elif args.cache:
-            if not json.load(response)["choices"][0]["message"].get("content"):
+            if not body["choices"][0]["message"].get("content"):
                 raise ValueError("empty chat")
         else:
             first, tokens = read_stream(response, start)
-    return time.perf_counter() - start, first, tokens
+    return time.perf_counter() - start, first, tokens, call_id
 
 
 def percentile(values, fraction):
@@ -111,12 +115,20 @@ def benchmark(kind, model, args):
                   errors=[r for r in results if isinstance(r, str)],
                   p50_ms=percentile(times, .5), p95_ms=percentile(times, .95),
                   requests_per_s=round(len(good)/duration, 3))
+    samples = ([first] if isinstance(first, tuple) else []) + good
+    report["usage"] = {}
+    for field in ("prompt_tokens", "completion_tokens", "total_tokens"):
+        counts = [(item[2] or {}).get(field) for item in samples]
+        report["usage"][field] = sum(counts) if counts and None not in counts else None
+    report["_call_ids"] = [item[3] for item in samples]
+    report["max_tokens"] = args.tokens if kind in ("chat", "reasoning") else None
+    report["think"] = args.think if os.environ.get("INFERENCE_MODEL", "").startswith("ollama_chat/") else None
     if kind == "embedding":
         report.update(batch=args.batch, vectors_per_s=round(len(good)*args.batch/duration, 2))
     elif kind != "rerank" and not args.cache:
         report.update(ttft_p50_ms=percentile(ttft, .5), ttft_p95_ms=percentile(ttft, .95),
-                      output_tokens_per_s=round(sum(r[2] for r in good)/duration, 2)
-                      if good and all(r[2] for r in good) else None)
+                      output_tokens_per_s=round(sum(r[2]["completion_tokens"] for r in good)/duration, 2)
+                      if good and all((r[2] or {}).get("completion_tokens") is not None for r in good) else None)
     return report
 
 

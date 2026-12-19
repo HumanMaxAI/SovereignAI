@@ -20,6 +20,8 @@ Run `./llmops/stack.sh opc benchmark` against a running OPC stack to test all mo
 
 Use `./llmops/stack.sh opc eval --export` to export a key-free [AI Verify Moonshot endpoint](evaluation/moonshot/README.md). Run `./llmops/stack.sh opc eval` for one connector check through LiteLLM. No evaluation suite runs automatically.
 
+See [evaluation reports and history](evaluation/README.md) for input, output and total tokens, cache hits and local HTML reports.
+
 ## Architecture
 
 | Layer | Module | Responsibility |
