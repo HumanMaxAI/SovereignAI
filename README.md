@@ -16,6 +16,10 @@ Both LLMOps profiles include PostgreSQL for LiteLLM virtual keys, user/team stat
 
 Run `./llmops/stack.sh opc benchmark` against a running OPC stack to test all models sequentially, under concurrency and with repeated requests.
 
+## Model evaluation
+
+Use `./llmops/stack.sh opc eval --export` to export a key-free [AI Verify Moonshot endpoint](evaluation/moonshot/README.md). Run `./llmops/stack.sh opc eval` for one connector check through LiteLLM. No evaluation suite runs automatically.
+
 ## Architecture
 
 | Layer | Module | Responsibility |

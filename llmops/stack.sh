@@ -7,7 +7,7 @@ ENV_FILE=${LLMOPS_ENV_FILE:-"$DEPLOY/.env"}
 
 usage() {
     echo "Usage: $0 {init|init-db} | {opc|enterprise} <docker compose arguments>" >&2
-    echo "Operations: opc pull-models (online only) or {opc|enterprise} {doctor|smoke|benchmark [options]|backup <file>|restore-check <file>}" >&2
+    echo "Operations: opc pull-models (online only) or {opc|enterprise} {doctor|smoke|eval [--model ID] [--export]|benchmark [options]|backup <file>|restore-check <file>}" >&2
     echo "Set LLMOPS_ONLINE=1 only while provisioning model artifacts." >&2
     exit 2
 }
@@ -98,6 +98,10 @@ case "$1" in
     pull-models)
         [ "$#" -eq 1 ] && [ "$MODE" = opc ] && [ "$ONLINE" = 1 ] || usage
         compose exec -T litellm /opt/litellm/bin/python /etc/sovereignai/smoke.py pull-models
+        ;;
+    eval)
+        shift
+        python3 "$ROOT/evaluation/moonshot/interface.py" "$MODE" "$@"
         ;;
     benchmark)
         shift
