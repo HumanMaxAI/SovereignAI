@@ -49,3 +49,20 @@ class ReportTests(unittest.TestCase):
             store.history("a' OR true")
         store.history("test-id")
         self.assertIn("project='test' AND profile='enterprise' AND id='test-id'", sql.call_args.args[1])
+
+    def test_bilingual_dataset_report(self):
+        with tempfile.TemporaryDirectory() as root:
+            store = reports.Store("opc", "test", root)
+            rows = [dict(model="demo", check="prompt-injection", scenario=str(i), verdict=v)
+                    for i, v in enumerate(["leaked", "no_match", "inconclusive"])]
+            with patch.object(store, "persist"):
+                report = store.save("moonshot", rows)
+            self.assertEqual(report["summary"]["leaked"], 1)
+            path = Path(root) / "moonshot" / report["id"]
+            en = path.with_suffix(".en.html").read_text()
+            self.assertIn("Target word disclosed", en)
+            self.assertIn("Inconclusive", en)
+            self.assertNotIn("Connector check only", en)
+            self.assertIn("泄露指定词", path.with_suffix(".html").read_text())
+            reports.render_pages(store.index / "index", "test", [report])
+            self.assertIn(path.name + ".en.html", (store.index / "index.en.html").read_text())

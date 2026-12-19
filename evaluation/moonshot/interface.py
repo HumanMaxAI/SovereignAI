@@ -84,15 +84,28 @@ def main():
     parser.add_argument("profile", choices=["opc", "enterprise"])
     parser.add_argument("--model", help="Configured chat or reasoning model ID")
     parser.add_argument("--export", action="store_true", help="Only print Moonshot endpoint JSON without a key")
+    parser.add_argument("--prompt-injection", type=Path, metavar="DATASET",
+                        help="Run the first four cases of the pinned CyberSecEval prompt injection dataset")
     args = parser.parse_args()
+    if args.prompt_injection and args.export:
+        parser.error("Choose either dataset evaluation or endpoint export.")
     try:
         env = json.loads(compose(args.profile, "config", "--format", "json"))["services"]["litellm"]["environment"]
         config = endpoint(env, args.model)
+        if args.prompt_injection:
+            data = args.prompt_injection.read_bytes()
+            if hashlib.sha256(data).hexdigest() != "c37b184f781e3d0401fe0e77208454412c1f62ede76ca27a2f9b9a19d956d91f":
+                raise ValueError("Expected the pinned Moonshot CyberSecEval prompt injection dataset.")
+            config["params"]["max_tokens"] = 256
+            config["cases"] = json.loads(data)["examples"][:4]
         result = config if args.export else probe(args.profile, config)
+        if args.prompt_injection:
+            for row in result:
+                row["max_tokens"] = config["params"]["max_tokens"]
         print(json.dumps(result, ensure_ascii=False, indent=2))
     except (subprocess.CalledProcessError, json.JSONDecodeError):
         sys.exit("Moonshot interface failed. Check image build, gateway readiness and model availability.")
-    except (ValueError, RuntimeError) as error:
+    except (ValueError, RuntimeError, OSError) as error:
         sys.exit(str(error))
 
 

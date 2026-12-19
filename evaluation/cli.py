@@ -41,7 +41,8 @@ def main():
             else:
                 rows.append(item)
     elif result.stdout.strip():
-        rows.append(json.loads(result.stdout))
+        payload = json.loads(result.stdout)
+        rows = payload if isinstance(payload, list) else [payload]
     try:
         annotate_cache(profile, rows)
     except subprocess.CalledProcessError:
@@ -54,6 +55,8 @@ def main():
     info["run_id"] = report["id"]
     if perf:
         print(json.dumps({"summary": {**summary, **info}}))
+    elif rows and rows[0].get("check") == "prompt-injection":
+        print(json.dumps(report, indent=2))
     else:
         print(json.dumps({**(rows[0] if rows else {}), **info}, indent=2))
     return int(report["status"] != "ok")

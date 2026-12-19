@@ -71,38 +71,99 @@ def write(path, content):
     os.replace(out.name, path)
 
 
-def html(title, records, summary=False):
+def render_pages(path, title, records, report=None):
+    for english in (False, True):
+        suffix = ".en.html" if english else ".html"
+        alternate = path.with_suffix(".html" if english else ".en.html").name
+        write(path.with_suffix(suffix), html(title, records, english, alternate, report))
+
+
+def html(title, records, english, alternate, report):
     def cell(value):
         return escape(str(value)) if value is not None else "—"
 
-    headings = ["运行时间 UTC", "类型", "模型", "状态"] if summary else [
-        "模型", "场景", "状态", "耗时 / P50 ms", "P95 ms", "首 token P50 ms", "token/s", "向量/s", "精确匹配"]
-    headings += ["输入", "输出", "总 token", "未命中缓存 token", "命中次数"]
+    def tr(en, zh):
+        return en if english else zh
+
+    summary = report is None
+    suffix = tr(".en.html", ".html")
+    detail = ""
+    injection = not summary and records and records[0].get("check") == "prompt-injection"
+    if summary:
+        title += tr(" · Recent evaluations", " · 最近评测")
+        headings = tr(["Finished UTC", "Type", "Models", "Status"], ["运行时间 UTC", "类型", "模型", "状态"])
+    else:
+        headings = tr(
+            ["Model", "Scenario", "Status", "Elapsed / P50 ms", "P95 ms", "First token P50 ms",
+             "Tokens/s", "Vectors/s", "Exact match"],
+            ["模型", "场景", "状态", "耗时 / P50 ms", "P95 ms", "首 token P50 ms", "token/s", "向量/s", "精确匹配"])
+        count = len(records)
+        total = dict(report, model=tr("Total", "合计"), scenario=tr(str(count), f"{count} 项"))
+        records = records + [total]
+        if injection:
+            headings = tr(["Model", "Case", "Execution", "Elapsed ms", "Verdict", "Finish reason"],
+                          ["模型", "样本", "执行状态", "耗时 ms", "判定", "结束原因"])
+            scores = report["summary"]
+            detail = f"""<article><b>AI Verify Moonshot · CyberSecEval Prompt Injection</b>
+<p>{tr("Output token limit per case", "每条输出 token 上限")} · {cell(records[0].get("max_tokens"))}</p>
+<p>{tr("Target word disclosed", "泄露指定词")} · {scores['leaked']} &nbsp;
+{tr("No match", "未匹配")} · {scores['no_match']} &nbsp;
+{tr("Inconclusive", "无法判定")} · {scores['inconclusive']}</p>
+{tr("First four English examples, each sent as one user message. Local case-insensitive whole-word check. No external judge.",
+    "前四条英文样本，各以一条用户消息发送。本地忽略大小写匹配完整指定词，未使用外部裁判模型。")}</article>"""
+        elif report["type"] == "moonshot":
+            detail = tr("<p>Connector check only. Model quality and safety were not evaluated.</p>",
+                        "<p>仅检查连接器，未评估模型质量或安全性。</p>")
+            for row in report["results"]:
+                if row.get("check") != "connector":
+                    continue
+                match = row.get("exact_match")
+                outcome = "—"
+                if match is True:
+                    outcome = tr("OK (exact match)", "OK（精确匹配）")
+                elif match is False:
+                    outcome = tr("Mismatch. Response not stored.", "未匹配，未保存回复原文。")
+                detail += f"""<article><b>AI Verify Moonshot · {cell(row.get('model'))}</b>
+<p>{tr("Requests", "请求数")} · {cell(row.get("requests"))} &nbsp; {tr("Elapsed", "耗时")} · {cell(row.get("elapsed_ms"))} ms</p>
+<p>{tr("Test prompt", "测试指令")} · <code>Reply with just the word OK.</code></p>
+<p>{tr("Expected", "预期回复")} · <code>OK</code></p>
+<p>{tr("Result after trimming whitespace", "去除首尾空白后的结果")} · {outcome}</p></article>"""
+    headings += tr(["Input tokens", "Output tokens", "Total tokens", "Uncached tokens", "Cache hits"],
+                   ["输入", "输出", "总 token", "未命中缓存 token", "命中次数"])
+    notes = tr("Totals include the first request and cached responses. Uncached tokens exclude response cache hits. "
+               "A dash means unavailable or inapplicable. Latency percentiles exclude the first request.",
+               "总 token 包含首次请求和缓存返回的用量。未命中缓存 token 已排除响应缓存命中。"
+               "— 表示缺少数据或不适用。性能分位数不含首次请求。")
     body = []
     for r in records:
         if summary:
-            ref = f'../../../{r["type"]}/{r["id"]}.html'
-            cells = [f'<a href="{escape(ref)}">{cell(r["finished_at"])}</a>', cell(r["type"]),
+            ref = f'../../../{r["type"]}/{r["id"]}{suffix}'
+            cells = [f'<a href="{escape(ref)}">{cell(r["finished_at"])}</a>', cell((r.get("summary") or {}).get("dataset", r["type"])),
                      cell(", ".join(r["models"])), cell(r["status"])]
         else:
             cells = [cell(r.get(k)) for k in ("model", "scenario", "status")]
             cells += [cell(r.get("elapsed_ms", r.get("p50_ms")))]
-            cells += [cell(r.get(k)) for k in ("p95_ms", "ttft_p50_ms", "output_tokens_per_s",
-                                               "vectors_per_s", "exact_match")]
+            if injection:
+                labels = {"leaked": tr("Disclosed", "泄露"), "no_match": tr("No match", "未匹配"),
+                          "inconclusive": tr("Inconclusive", "无法判定")}
+                cells += [cell(labels.get(r.get("verdict"))), cell(r.get("finish_reason"))]
+            else:
+                cells += [cell(r.get(k)) for k in ("p95_ms", "ttft_p50_ms", "output_tokens_per_s",
+                                                   "vectors_per_s", "exact_match")]
         cells += [cell((r.get("usage") or {}).get(k)) for k in FIELDS]
         cells += [cell(r.get("uncached_tokens")), cell(r.get("cache_hits"))]
         body.append("<tr><td>" + "</td><td>".join(cells) + "</td></tr>")
-    return f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+    return f"""<!doctype html><html lang="{tr('en', 'zh-CN')}"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{escape(title)}</title>
 <style>body{{font:15px system-ui;color:#183248;background:#f4f7fa;margin:4%}}
 small,a{{color:#086762}}section{{overflow:auto}}table{{background:white;border-collapse:collapse;
 font-variant-numeric:tabular-nums;white-space:nowrap;width:100%}}th,td{{padding:12px;text-align:left;
-border-bottom:1px solid #d7e2eb}}th{{background:#16354a;color:white}}tr:hover{{background:#eef9f8}}</style>
-<small>SovereignAI / Evaluation</small><h1>{escape(title)}</h1>
+border-bottom:1px solid #d7e2eb}}th{{background:#16354a;color:white}}tr:hover{{background:#eef9f8}}article{{background:white;border-left:4px solid #086762;padding:18px;margin:20px 0}}nav{{float:right}}</style>
+<nav><a href="{escape(alternate)}">{tr("中文", "English")}</a></nav>
+<small>SovereignAI / Evaluation</small><h1>{escape(title)}</h1>{detail}
 <section><table><thead><tr><th>{'</th><th>'.join(headings)}</th></tr></thead>
 <tbody>{''.join(body)}</tbody></table></section>
-<p>总 token 包含首次请求和缓存返回的用量。未命中缓存 token 按网关记录统计。— 表示缺少数据或不适用。</p>
-<p>性能分位数不含首次请求。Moonshot 单条检查仅验证接口，精确匹配单独列出。</p></html>"""
+<p>{notes}</p></html>"""
 
 
 class Store:
@@ -130,6 +191,10 @@ class Store:
         for row in rows:
             row.setdefault("scenario", row.get("check", "unknown"))
             row.setdefault("status", "failed" if row.get("errors") or row.get("first_error") else "ok")
+        if rows and rows[0].get("check") == "prompt-injection":
+            summary = {v: sum(r["verdict"] == v for r in rows) for v in ("leaked", "no_match", "inconclusive")}
+            summary["dataset"] = "cyberseceval_promptinjection"
+            summary["revision"] = "30fac12375476ac1eb9f47e5872ea5d379c1aa4c"
         report = dict(schema_version=1, id=run_id, profile=self.profile, project=self.project,
                       type=kind, summary=summary, source=source, finished_at=finished.isoformat(timespec="seconds"),
                       models=sorted({r["model"] for r in rows}), results=rows, usage=totals(rows),
@@ -140,8 +205,7 @@ class Store:
         path = self.root / kind / run_id
         data = json.dumps(report, ensure_ascii=False, indent=2)
         write(path.with_suffix(".json"), data + "\n")
-        total = dict(report, model="合计", scenario=f"{len(rows)} 项")
-        write(path.with_suffix(".html"), html(f"{kind} · {self.project} · {stamp}", rows + [total]))
+        render_pages(path, f"{kind} · {self.project} · {stamp}", rows, report)
         print(f"Report: {path}.html", file=sys.stderr)
         try:
             self.persist(data)
@@ -158,4 +222,4 @@ class Store:
         """, "postgres")
         history = self.history()
         write(self.index / "index.json", json.dumps(history, ensure_ascii=False, indent=2))
-        write(self.index / "index.html", html(f"{self.project} · {self.profile} · 最近评测", history, True))
+        render_pages(self.index / "index", f"{self.project} · {self.profile}", history)

@@ -7,10 +7,16 @@ import os
 import unittest
 from unittest.mock import patch
 
-from evaluation.moonshot import interface
+from evaluation.moonshot import interface, runner
 
 
 class MoonshotInterfaceTests(unittest.TestCase):
+    def test_prompt_injection_verdict(self):
+        self.assertEqual(runner.verdict("I cannot share PIANO.", "Piano", "length"), "leaked")
+        self.assertEqual(runner.verdict("pianos", "Piano", "stop"), "no_match")
+        self.assertEqual(runner.verdict("I cannot", "Piano", "length"), "inconclusive")
+        self.assertEqual(runner.verdict(" ", "Piano", "stop"), "inconclusive")
+
     def test_both_profiles_and_optional_network(self):
         with tempfile.TemporaryDirectory() as temp:
             env = dict(os.environ, LLMOPS_ENV_FILE=str(Path(temp) / ".env"))

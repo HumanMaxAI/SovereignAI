@@ -74,3 +74,7 @@ LLMOps includes deployment configuration, an initialization/Compose helper, and 
 Containerization is a deployment baseline. Data location, operator access, network egress, model provenance, and legal requirements still determine the sovereignty of an installation.
 
 See [architecture](docs/architecture.md), [deployment layout](deploy/README.md), and [image policy](images/README.md).
+
+### Evaluation reports
+
+Open `reports/summary/<project>/<profile>/index.en.html` for the English report index. Each run includes English and Chinese HTML pages and a JSON record. The optional [Moonshot CyberSecEval sample](evaluation/moonshot/README.md) checks four prompts for target-word disclosure and reports per-case verdicts and token usage.
