@@ -1,0 +1,46 @@
+services:
+  litellm:
+    networks: [tools, agents]
+  clock:
+    image: ${LITELLM_IMAGE}
+    entrypoint: ["/opt/litellm/bin/python","-u","/clock.py"]
+    volumes: ["../../tests/mcp_clock.py:/clock.py:ro"]
+    networks: [tools]
+    user: "65532:65532"
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs: [/tmp]
+  weather:
+    image: ${LITELLM_IMAGE}
+    entrypoint: ["/opt/litellm/bin/python", "-u", "/weather.py"]
+    volumes: ["../../tests/mcp_weather.py:/weather.py:ro"]
+    networks: [tools, weather-egress]
+    user: "65532:65532"
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 64
+  mcp-agent:
+    image: ${LITELLM_IMAGE}
+    profiles: [agent]
+    entrypoint: ["/opt/litellm/bin/python", "-m", "uvicorn", "agent:app", "--app-dir", "/srv", "--host", "0.0.0.0", "--port", "8080"]
+    volumes: ["../../apps/mcp-check/agent.py:/srv/agent.py:ro", "../../apps/mcp-check/spec.py:/srv/spec.py:ro"]
+    env_file:
+      - path: .env.mcp-agent
+        required: false
+    networks: [agents]
+    user: "65532:65532"
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 64
+networks:
+  agents:
+    internal: true
+  weather-egress: {}
+  tools:
+    internal: true
