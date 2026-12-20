@@ -2,6 +2,8 @@
 
 English | [简体中文](README.zh-CN.md)
 
+[Architecture diagrams](docs/architecture.md#current-compose-deployment) · [Moonshot dataset catalog](evaluation/moonshot/README.md#dataset-catalog)
+
 An open-source AI stack for enterprises and one-person companies (OPCs), spanning self-hosted inference, model routing, governed agent execution, and agentic applications.
 
 **Status:** LLMOps Compose files are implemented for Ollama + LiteLLM and vLLM + LiteLLM. The OPC CPU profile passed live inference checks, including restart without inference provisioning egress. The vLLM profile still needs NVIDIA target-hardware validation. Layers 3–6 and Kubernetes deployment remain design scaffolds.

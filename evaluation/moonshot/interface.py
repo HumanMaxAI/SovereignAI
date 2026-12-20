@@ -6,6 +6,11 @@ from pathlib import Path
 import subprocess
 import sys
 
+if __package__:
+    from . import catalog
+else:
+    import catalog
+
 STACK = Path(__file__).resolve().parents[2] / "llmops/stack.sh"
 
 # Executed inside the gateway. Only a short-lived scoped credential leaves it.
@@ -86,22 +91,32 @@ def main():
     parser.add_argument("--export", action="store_true", help="Only print Moonshot endpoint JSON without a key")
     parser.add_argument("--prompt-injection", type=Path, metavar="DATASET",
                         help="Run the first four cases of the pinned CyberSecEval prompt injection dataset")
+    parser.add_argument("--dataset", choices=catalog.REGISTRY)
+    parser.add_argument("--limit", type=int, help="Number of examples from the start (default 4)")
+    parser.add_argument("--download", action="store_true", help="Fetch missing pinned dataset on the host")
     args = parser.parse_args()
+    if (args.limit is not None or args.download) and not args.dataset:
+        parser.error("--limit and --download require a dataset")
+    if args.dataset and (args.export or args.prompt_injection):
+        parser.error("Select a single dataset or endpoint export.")
     if args.prompt_injection and args.export:
         parser.error("Choose either dataset evaluation or endpoint export.")
     try:
         env = json.loads(compose(args.profile, "config", "--format", "json"))["services"]["litellm"]["environment"]
         config = endpoint(env, args.model)
-        if args.prompt_injection:
-            data = args.prompt_injection.read_bytes()
-            if hashlib.sha256(data).hexdigest() != "c37b184f781e3d0401fe0e77208454412c1f62ede76ca27a2f9b9a19d956d91f":
-                raise ValueError("Expected the pinned Moonshot CyberSecEval prompt injection dataset.")
-            config["params"]["max_tokens"] = 256
-            config["cases"] = json.loads(data)["examples"][:4]
+        name = "cyberseceval_promptinjection" if args.prompt_injection else args.dataset
+        if name:
+            cases = catalog.sample(name, 4 if args.limit is None else args.limit, args.download, args.prompt_injection)
+            scorer = catalog.REGISTRY[name]["scorer"]
+            config["params"]["max_tokens"] = 256 if scorer == "prompt-injection" else 16
+            config.update(cases=cases, dataset=name, scorer=scorer)
         result = config if args.export else probe(args.profile, config)
-        if args.prompt_injection:
+        if name:
+            if not isinstance(result, list) or len(result) != len(cases) or any(
+                    row.get("dataset") != name for row in result):
+                raise ValueError("Rebuild the Moonshot image with stack.sh PROFILE build moonshot")
             for row in result:
-                row["max_tokens"] = config["params"]["max_tokens"]
+                row.update(max_tokens=config["params"]["max_tokens"], revision=catalog.REVISION)
         print(json.dumps(result, ensure_ascii=False, indent=2))
     except (subprocess.CalledProcessError, json.JSONDecodeError):
         sys.exit("Moonshot interface failed. Check image build, gateway readiness and model availability.")

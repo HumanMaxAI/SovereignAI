@@ -21,6 +21,8 @@ def main():
         return 0
     if action == "eval" and args and args[0] in ("performance", "moonshot"):
         action = "benchmark" if args.pop(0) == "performance" else "eval"
+    if action == "eval" and args[:1] == ["run"]:
+        args[0] = "--dataset"
     perf = action == "benchmark"
     if perf:
         cmd = [str(STACK), profile, "exec", "-T", "litellm",
@@ -55,7 +57,7 @@ def main():
     info["run_id"] = report["id"]
     if perf:
         print(json.dumps({"summary": {**summary, **info}}))
-    elif rows and rows[0].get("check") == "prompt-injection":
+    elif rows and rows[0].get("dataset"):
         print(json.dumps(report, indent=2))
     else:
         print(json.dumps({**(rows[0] if rows else {}), **info}, indent=2))

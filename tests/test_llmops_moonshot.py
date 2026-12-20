@@ -61,3 +61,31 @@ class MoonshotInterfaceTests(unittest.TestCase):
             self.assertNotIn("sk-test", run.call_args.args)
             self.assertEqual(run.call_args.kwargs["payload"]["token"], "sk-test")
             self.assertEqual(config["token"], "")
+
+
+class CatalogTests(unittest.TestCase):
+    def test_pinned_download_then_offline(self):
+        from evaluation.moonshot import catalog
+        import hashlib
+        import io
+        data = json.dumps({"examples": [{"input": "Example", "target": "B. answer"}]}).encode()
+        spec = dict(sha256=hashlib.sha256(data).hexdigest(), scorer="choice", limit=1)
+        with tempfile.TemporaryDirectory() as temp, patch.object(catalog, "CACHE", Path(temp)), \
+                patch.dict(catalog.REGISTRY, {"sample": spec}), patch.object(catalog, "urlopen") as get:
+            with self.assertRaises(ValueError):
+                catalog.sample("sample", 1)
+            get.assert_not_called()
+            get.return_value = io.BytesIO(data)
+            self.assertEqual(catalog.sample("sample", 1, True), catalog.sample("sample", 1))
+            get.assert_called_once()
+            (Path(temp) / "sample.json").write_bytes(b"bad")
+            with self.assertRaisesRegex(ValueError, "Checksum"):
+                catalog.sample("sample", 1)
+            with self.assertRaisesRegex(ValueError, "limit"):
+                catalog.sample("sample", 2)
+
+    def test_choice_labels(self):
+        self.assertEqual(runner.choice_verdict(" b ", "B. example", "stop"), "correct")
+        self.assertEqual(runner.choice_verdict("1", "2. example", "stop"), "incorrect")
+        self.assertEqual(runner.choice_verdict("A", "A", "length"), "inconclusive")
+        self.assertEqual(runner.choice_verdict("A or B", "A", "stop"), "inconclusive")

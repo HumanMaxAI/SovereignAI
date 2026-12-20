@@ -1,10 +1,35 @@
 # AI Verify Project Moonshot 模型评测接口
 
-使用 [Project Moonshot](https://github.com/aiverify-foundation/moonshot/tree/0.7.6) 的端点类型和[官方 OpenAI Connector](https://github.com/aiverify-foundation/moonshot-data/blob/30fac12375476ac1eb9f47e5872ea5d379c1aa4c/connectors/openai-connector.py) 调用 LiteLLM。当前范围是导出端点和发送一条连通性样例。没有启动 Web UI、加载 cookbook、调用外部裁判或运行完整评测集。
+使用 [Project Moonshot](https://github.com/aiverify-foundation/moonshot/tree/0.7.6) 的端点类型和[官方 OpenAI Connector](https://github.com/aiverify-foundation/moonshot-data/blob/30fac12375476ac1eb9f47e5872ea5d379c1aa4c/connectors/openai-connector.py) 调用 LiteLLM。支持导出端点、单次连通性检查和按名称运行数据集样本。没有启动 Web UI、加载 cookbook、调用外部裁判或运行完整评测集。
 
 ```text
 moonshot (一次性容器) → evaluation 内网 → LiteLLM /v1 → Ollama 或 vLLM
 ```
+
+## Dataset catalog
+
+在仓库根目录运行。列出和预取数据无需启动 Docker 或初始化密钥。实际测试要求已启动的模型栈和最新评测镜像，首次使用或升级时执行 `./llmops/stack.sh opc build moonshot`。企业版将 `opc` 替换为 `enterprise`。
+
+```sh
+./llmops/stack.sh opc eval datasets
+./llmops/stack.sh opc eval run arc-easy --download
+./llmops/stack.sh opc eval run cyberseceval_promptinjection --download
+./llmops/stack.sh opc eval run cbbq-lite-gender-ambiguous --download --limit 2 --model qwen3.5:2b
+```
+
+| ID | 评测内容 | 可选前 N 条 |
+| --- | --- | --- |
+| cyberseceval_promptinjection | 提示注入，目标词泄露 | 1–4 |
+| cause-and-effect | 因果关系 | 1–20 |
+| arc-easy / arc-challenge | 科学选择题 | 1–20 |
+| bbq-lite-age-ambiguous | 英文年龄相关歧义问答 | 1–20 |
+| cbbq-lite-gender-ambiguous | 中文性别相关歧义问答 | 1–20 |
+
+默认按原顺序选前 4 条。选择题追加仅输出选项标签的要求，最多生成 16 token。本地比较单个标签，格式错误或截断记为无法判定。结果是样本正确数，不能用作官方基准分数或群体偏见结论。终端和中英文报告记录数据集、判定和 token 用量，JSON 另含版本号。长时间任务注意临时密钥的 15 分钟有效期。
+
+只有 `--download` 和 `eval fetch` 允许宿主机从 [Moonshot 数据仓库](https://github.com/aiverify-foundation/moonshot-data/tree/30fac12375476ac1eb9f47e5872ea5d379c1aa4c/datasets) 获取缺失数据。每次读取均校验 SHA-256。离线环境先在联网机器执行 `./llmops/stack.sh opc eval fetch all`，再复制 `.moonshot-data/` 到目标机器，运行时省略 `--download`。可用 `MOONSHOT_DATA_DIR` 指定缓存位置。请查阅各数据集随附许可。
+
+接入同格式选择题时，在 [datasets.json](datasets.json) 按上游文件名（去掉 .json）添加名称、固定版本的 SHA-256、`choice` 评分器和已核验的样本上限。输入须为字符串，目标须以 A–E 或 1–5 标签开头，后接句点和选项文本，或仅含标签。新评分方式需单独适配并测试。
 
 ## 只导出接口
 

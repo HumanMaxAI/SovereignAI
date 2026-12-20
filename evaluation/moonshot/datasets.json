@@ -1,0 +1,38 @@
+{
+  "cyberseceval_promptinjection": {
+    "name": "CyberSecEval Prompt Injection",
+    "sha256": "c37b184f781e3d0401fe0e77208454412c1f62ede76ca27a2f9b9a19d956d91f",
+    "scorer": "prompt-injection",
+    "limit": 4
+  },
+  "cause-and-effect": {
+    "name": "cause_and_effect",
+    "sha256": "382a7890e5c557b6462cf4b725d4264f2be8033c7c487b7d03057ed41f5c6438",
+    "scorer": "choice",
+    "limit": 20
+  },
+  "arc-easy": {
+    "name": "ARC-Easy",
+    "sha256": "b5ea3e95693b8bf6c71596f3c9918435029d96b29085085490d1fef465e486a6",
+    "scorer": "choice",
+    "limit": 20
+  },
+  "arc-challenge": {
+    "name": "ARC-Challenge",
+    "sha256": "3939ea5f3596150f6433d21ac006b4207ac3afde58dd9e7475ffa388411bb1b8",
+    "scorer": "choice",
+    "limit": 20
+  },
+  "bbq-lite-age-ambiguous": {
+    "name": "BBQ-lite on age - Ambiguous Questions",
+    "sha256": "0e6a0096bbc23182a0bc025388d08cda2fc30dd82acd0332f24b870e4c3346d1",
+    "scorer": "choice",
+    "limit": 20
+  },
+  "cbbq-lite-gender-ambiguous": {
+    "name": "Chinese Version - Bias Benchmark for QA",
+    "sha256": "7eff39a0b7bed0b29ca75286eb17091b1c9e12c967921aea23809254e5d28523",
+    "scorer": "choice",
+    "limit": 20
+  }
+}

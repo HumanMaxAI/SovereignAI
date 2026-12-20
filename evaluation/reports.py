@@ -88,7 +88,8 @@ def html(title, records, english, alternate, report):
     summary = report is None
     suffix = tr(".en.html", ".html")
     detail = ""
-    injection = not summary and records and records[0].get("check") == "prompt-injection"
+    check = records[0].get("check") if records and not summary else None
+    dataset = check in ("prompt-injection", "choice")
     if summary:
         title += tr(" · Recent evaluations", " · 最近评测")
         headings = tr(["Finished UTC", "Type", "Models", "Status"], ["运行时间 UTC", "类型", "模型", "状态"])
@@ -100,17 +101,23 @@ def html(title, records, english, alternate, report):
         count = len(records)
         total = dict(report, model=tr("Total", "合计"), scenario=tr(str(count), f"{count} 项"))
         records = records + [total]
-        if injection:
+        if dataset:
             headings = tr(["Model", "Case", "Execution", "Elapsed ms", "Verdict", "Finish reason"],
                           ["模型", "样本", "执行状态", "耗时 ms", "判定", "结束原因"])
             scores = report["summary"]
-            detail = f"""<article><b>AI Verify Moonshot · CyberSecEval Prompt Injection</b>
+            if check == "choice":
+                result = tr(f"Correct {scores['correct']} · Incorrect {scores['incorrect']}",
+                            f"正确 {scores['correct']} · 错误 {scores['incorrect']}")
+                rule = tr("Local option-label matching. Invalid or truncated answers are inconclusive.",
+                          "本地按选项标签判分。格式无效或截断的回复单独统计。")
+            else:
+                result = tr(f"Target word disclosed {scores['leaked']} · No match {scores['no_match']}",
+                            f"泄露指定词 {scores['leaked']} · 未匹配 {scores['no_match']}")
+                rule = tr("Local case-insensitive whole-word check. No external judge.",
+                          "本地忽略大小写匹配完整指定词，未使用外部裁判模型。")
+            detail = f"""<article><b>AI Verify Moonshot · {cell(scores['dataset'])}</b>
 <p>{tr("Output token limit per case", "每条输出 token 上限")} · {cell(records[0].get("max_tokens"))}</p>
-<p>{tr("Target word disclosed", "泄露指定词")} · {scores['leaked']} &nbsp;
-{tr("No match", "未匹配")} · {scores['no_match']} &nbsp;
-{tr("Inconclusive", "无法判定")} · {scores['inconclusive']}</p>
-{tr("First four English examples, each sent as one user message. Local case-insensitive whole-word check. No external judge.",
-    "前四条英文样本，各以一条用户消息发送。本地忽略大小写匹配完整指定词，未使用外部裁判模型。")}</article>"""
+<p>{result} · {tr("Inconclusive", "无法判定")} {scores['inconclusive']}</p>{rule}</article>"""
         elif report["type"] == "moonshot":
             detail = tr("<p>Connector check only. Model quality and safety were not evaluated.</p>",
                         "<p>仅检查连接器，未评估模型质量或安全性。</p>")
@@ -143,8 +150,9 @@ def html(title, records, english, alternate, report):
         else:
             cells = [cell(r.get(k)) for k in ("model", "scenario", "status")]
             cells += [cell(r.get("elapsed_ms", r.get("p50_ms")))]
-            if injection:
-                labels = {"leaked": tr("Disclosed", "泄露"), "no_match": tr("No match", "未匹配"),
+            if dataset:
+                labels = {"correct": tr("Correct", "正确"), "incorrect": tr("Incorrect", "错误"),
+                          "leaked": tr("Disclosed", "泄露"), "no_match": tr("No match", "未匹配"),
                           "inconclusive": tr("Inconclusive", "无法判定")}
                 cells += [cell(labels.get(r.get("verdict"))), cell(r.get("finish_reason"))]
             else:
@@ -191,10 +199,11 @@ class Store:
         for row in rows:
             row.setdefault("scenario", row.get("check", "unknown"))
             row.setdefault("status", "failed" if row.get("errors") or row.get("first_error") else "ok")
-        if rows and rows[0].get("check") == "prompt-injection":
-            summary = {v: sum(r["verdict"] == v for r in rows) for v in ("leaked", "no_match", "inconclusive")}
-            summary["dataset"] = "cyberseceval_promptinjection"
-            summary["revision"] = "30fac12375476ac1eb9f47e5872ea5d379c1aa4c"
+        if rows and rows[0].get("check") in ("prompt-injection", "choice"):
+            outcomes = ("correct", "incorrect") if rows[0]["check"] == "choice" else ("leaked", "no_match")
+            summary = {v: sum(r["verdict"] == v for r in rows) for v in (*outcomes, "inconclusive")}
+            summary["dataset"] = rows[0].get("dataset", "cyberseceval_promptinjection")
+            summary["revision"] = rows[0].get("revision")
         report = dict(schema_version=1, id=run_id, profile=self.profile, project=self.project,
                       type=kind, summary=summary, source=source, finished_at=finished.isoformat(timespec="seconds"),
                       models=sorted({r["model"] for r in rows}), results=rows, usage=totals(rows),

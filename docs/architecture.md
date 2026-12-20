@@ -4,6 +4,59 @@
 
 This document records the six-layer monorepo design. The six capabilities, container workload requirement, LLMOps grouping, and DHI preference come from the project requirements. OPC and enterprise-host LLMOps both have Compose implementations; enterprise multi-host Kubernetes packaging remains planned. Orchestration frameworks, implementation languages for upper layers, policy engines, upper-layer databases, and applications remain unselected. LLMOps uses PostgreSQL for LiteLLM state.
 
+## Current Compose deployment
+
+Solid arrows show runtime connections. Dotted arrows show host operations. Only LiteLLM publishes a host port by default. OPC and enterprise inference are alternative Compose profiles.
+
+```mermaid
+flowchart TB
+    Client["Local API client"] -->|"127.0.0.1:4000"| GW
+    CLI["Host operator · stack.sh"] -.->|"explicit fetch + SHA-256"| Files["Local Moonshot dataset cache"]
+    Files -.->|"selected cases via stdin"| Eval
+    subgraph Host["Docker Compose · one host"]
+        subgraph E["evaluation · internal"]
+            Eval["Moonshot · on demand"]
+        end
+        Eval -->|"scoped key"| GW["L2 · LiteLLM"]
+        subgraph I["inference · internal"]
+            OPC["OPC · shared Ollama"]
+            Ent["Enterprise · vLLM per model"]
+        end
+        GW -->|"OPC"| OPC
+        GW -->|"Enterprise"| Ent
+        subgraph C["coordination · internal"]
+            R["Redis · limits and response cache"]
+        end
+        GW --> R
+        subgraph D["database · internal · PostgreSQL 19"]
+            L["litellm · keys and usage"]
+            H["sovereign_eval · evaluation history"]
+        end
+        GW --> L
+    end
+    Eval -.->|"metrics via stdout"| CLI
+    CLI -.->|"compose exec psql"| H
+    CLI -.->|"cache accounting"| L
+    CLI -.-> Reports["Local JSON and HTML · EN / 中文"]
+```
+
+The Moonshot worker only joins the evaluation network. LiteLLM joins all four internal networks and the gateway network. The host runs the benchmark inside the gateway container. The host also provisions datasets and writes reports. The model-serving containers do not need access to the dataset registry. Enterprise GPU serving still requires hardware validation.
+
+## Planned application and policy flow
+
+```mermaid
+flowchart LR
+    A["L6 · Agent apps"] --> O["L4 · Orchestration"]
+    O --> G["L2 · LiteLLM"]
+    G --> I["L1 · Inference"]
+    O --> B["Tool enforcement"]
+    B -->|"allowed only"| M["Tools / MCP"]
+    B <-->|"validate action and approval"| T["L5 · Trust Engine"]
+    P["L3 · Control plane"] -->|"identity and policy"| T
+    P -->|"guardrails"| G
+    P -->|"tool registry"| B
+```
+
 ## Module boundaries
 
 | Module | Owns | Consumes |
