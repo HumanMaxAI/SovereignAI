@@ -2,6 +2,8 @@
 
 English | [简体中文](README.zh-CN.md)
 
+[Architecture diagrams](docs/architecture.md#current-compose-deployment) · [Moonshot dataset catalog](evaluation/moonshot/README.md#dataset-catalog)
+
 An open-source AI stack for enterprises and one-person companies (OPCs), spanning self-hosted inference, model routing, governed agent execution, and agentic applications.
 
 **Status:** LLMOps Compose files are implemented for Ollama + LiteLLM and vLLM + LiteLLM. The OPC CPU profile passed live inference checks, including restart without inference provisioning egress. The vLLM profile still needs NVIDIA target-hardware validation. Layers 3–6 and Kubernetes deployment remain design scaffolds.
@@ -15,6 +17,12 @@ Both profiles use Redis for shared rate-limit counters and gateway coordination.
 Both LLMOps profiles include PostgreSQL for LiteLLM virtual keys, user/team state, and usage records. Database initialization and schema migration run as separate container jobs; the database has no published host port.
 
 Run `./llmops/stack.sh opc benchmark` against a running OPC stack to test all models sequentially, under concurrency and with repeated requests.
+
+## Model evaluation
+
+Use `./llmops/stack.sh opc eval --export` to export a key-free [AI Verify Moonshot endpoint](evaluation/moonshot/README.md). Run `./llmops/stack.sh opc eval` for one connector check through LiteLLM. No evaluation suite runs automatically.
+
+See [evaluation reports and history](evaluation/README.md) for input, output and total tokens, cache hits and local HTML reports.
 
 ## Architecture
 
@@ -68,3 +76,7 @@ LLMOps includes deployment configuration, an initialization/Compose helper, and 
 Containerization is a deployment baseline. Data location, operator access, network egress, model provenance, and legal requirements still determine the sovereignty of an installation.
 
 See [architecture](docs/architecture.md), [deployment layout](deploy/README.md), and [image policy](images/README.md).
+
+### Evaluation reports
+
+Open `reports/summary/<project>/<profile>/index.en.html` for the English report index. Each run includes English and Chinese HTML pages and a JSON record. The optional [Moonshot CyberSecEval sample](evaluation/moonshot/README.md) checks four prompts for target-word disclosure and reports per-case verdicts and token usage.

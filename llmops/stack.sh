@@ -7,7 +7,7 @@ ENV_FILE=${LLMOPS_ENV_FILE:-"$DEPLOY/.env"}
 
 usage() {
     echo "Usage: $0 {init|init-db} | {opc|enterprise} <docker compose arguments>" >&2
-    echo "Operations: opc pull-models (online only) or {opc|enterprise} {doctor|smoke|benchmark [options]|backup <file>|restore-check <file>}" >&2
+    echo "Operations: opc pull-models (online only) or {opc|enterprise} {doctor|smoke|eval [datasets|fetch ID|run ID [--download] [--limit N]|moonshot|performance|history|show RUN_ID] [--model ID] [--export]|benchmark [options]|backup <file>|restore-check <file>}" >&2
     echo "Set LLMOPS_ONLINE=1 only while provisioning model artifacts." >&2
     exit 2
 }
@@ -63,6 +63,10 @@ case "$MODE" in
     *) usage ;;
 esac
 [ "$#" -gt 0 ] || usage
+if [ "$1" = eval ] && { [ "${2:-}" = datasets ] || [ "${2:-}" = fetch ]; }; then
+    shift
+    exec python3 "$ROOT/evaluation/moonshot/catalog.py" "$@"
+fi
 if [ ! -f "$ENV_FILE" ]; then
     echo "Missing environment file. Run $0 init first." >&2
     exit 1
@@ -99,9 +103,10 @@ case "$1" in
         [ "$#" -eq 1 ] && [ "$MODE" = opc ] && [ "$ONLINE" = 1 ] || usage
         compose exec -T litellm /opt/litellm/bin/python /etc/sovereignai/smoke.py pull-models
         ;;
-    benchmark)
+    eval|benchmark)
+        ACTION=$1
         shift
-        compose exec -T litellm /opt/litellm/bin/python /etc/sovereignai/benchmark.py "$@"
+        python3 "$ROOT/evaluation/cli.py" "$MODE" "$PROJECT" "$ACTION" "$@"
         ;;
     smoke)
         [ "$#" -eq 1 ] || usage

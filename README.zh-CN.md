@@ -2,6 +2,8 @@
 
 [English](README.md) | 简体中文
 
+[当前部署与规划架构图](docs/architecture.md#current-compose-deployment) · [Moonshot 测试集目录](evaluation/moonshot/README.md#dataset-catalog)
+
 SovereignAI 是面向企业和一人公司（OPC）的开源 AI 技术栈。你可以在自己的设备上运行模型，通过 LiteLLM 统一管理模型访问、密钥和用量。
 
 **当前进度**　已实现第 1、2 层的 Docker Compose 部署。OPC 版已在本地 CPU 环境完成四个模型的离线推理测试。企业版已提供 vLLM 配置，仍需在 NVIDIA GPU 主机上实测。第 3 至 6 层和 Kubernetes 部署目前处于设计阶段。
@@ -58,6 +60,12 @@ LLMOPS_ONLINE=1 ./llmops/stack.sh opc down
 验收脚本检查鉴权、模型列表、实际推理、数据库连接以及临时虚拟密钥的创建、使用和删除。为缩短 CPU 测试时间，OPC 验收请求关闭 thinking，并将生成上限设为 32 个 token。应用请求仍可自行配置推理参数。
 
 日常停止服务可执行 `./llmops/stack.sh opc down`。**请勿随意添加 `--volumes`**，该选项会删除本项目的模型缓存和数据库卷。
+
+## 模型评测接口
+
+使用 `./llmops/stack.sh opc eval --export` 导出不含密钥的 [AI Verify Moonshot 端点配置](evaluation/moonshot/README.md)。运行 `./llmops/stack.sh opc eval` 可通过 LiteLLM 发送一条连通性样例，不会启动完整评测集。
+
+[评测模块](evaluation/README.md)统一记录输入、输出、总 token 和缓存命中次数。运行 `./llmops/stack.sh opc eval history` 查看历史。
 
 ## 一键性能测试
 

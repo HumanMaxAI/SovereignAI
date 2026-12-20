@@ -15,3 +15,7 @@ Registry resolution is verified for all five images. LiteLLM, Ollama, and Postgr
 For updates, inspect the image manifests/runtime definition, review SBOMs, signatures/attestations and scan results, update exact digests, and run configuration tests plus live inference checks. Internal mirrors must preserve artifact digests and runtime contracts. Credentials are required for DHI pulls; see [DHI usage](https://docs.docker.com/dhi/how-to/use/).
 
 Official runtime definitions: [LiteLLM](https://github.com/docker-hardened-images/catalog/blob/main/image/litellm/debian-13/1.yaml), [Ollama](https://github.com/docker-hardened-images/catalog/blob/main/image/ollama/debian-13/0.yaml), and [vLLM](https://github.com/docker-hardened-images/catalog/blob/main/image/vllm-openai/debian-13/0.33.yaml).
+
+## Optional Moonshot connector
+
+The [evaluation image](../../evaluation/moonshot/Dockerfile) uses digest-pinned DHI Python 3.11 Debian 13 builder and runtime stages. Its build context excludes private deployment files. The image installs hashed binary dependencies and verifies the pinned upstream connector checksum. To update dependencies, regenerate the lock with the command recorded at the top of `requirements.txt`, review changes and build on target platforms. The one-shot service runs as 65532 on the internal evaluation network with a read-only root filesystem and temporary scratch space. See [usage](../../evaluation/moonshot/README.md).

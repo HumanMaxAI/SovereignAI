@@ -11,7 +11,7 @@ Docker Hardened Images (DHI) are preferred wherever compatible, for both first-p
 5. Generate an SBOM and scan the completed workload image; the base image alone does not cover added dependencies. Verify available signatures and attestations before promotion.
 6. Keep secrets, weights, and durable runtime data outside images. Supply registry credentials through deployment secrets or the operator's credential store.
 
-Shared Dockerfile fragments may be added here only when there is a real reuse need. Service Dockerfiles belong beside the services they build. Current LLMOps selections and verified digests are recorded in the [deployment inventory](../deploy/compose/IMAGES.md) and its lock file. No custom Dockerfile is required for these integrations.
+Shared Dockerfile fragments may be added here only when there is a real reuse need. Service Dockerfiles belong beside the services they build. Current LLMOps selections and verified digests are recorded in the [deployment inventory](../deploy/compose/IMAGES.md) and its lock file. The optional Moonshot connector uses a dedicated [Dockerfile](../evaluation/moonshot/Dockerfile).
 
 ## Registry access
 

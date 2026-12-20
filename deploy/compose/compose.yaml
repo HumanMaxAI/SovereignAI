@@ -30,6 +30,7 @@ services:
       - ../../llmops/scripts/smoke.py:/etc/sovereignai/smoke.py:ro
     networks:
       - gateway
+      - evaluation
       - inference
       - database
       - coordination
@@ -56,6 +57,23 @@ services:
     logging:
       driver: json-file
       options: {max-size: "10m", max-file: "3"}
+
+  moonshot:
+    profiles: [eval]
+    build: ../../evaluation/moonshot
+    user: "65532:65532"
+    networks: [evaluation]
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 128
+    mem_limit: 768m
+    cpus: 1
+    environment:
+      NO_PROXY: litellm
+      OPENBLAS_NUM_THREADS: "1"
 
   redis:
     image: ${REDIS_IMAGE:?Load images.lock.env}
@@ -166,6 +184,8 @@ services:
 
 networks:
   gateway: {}
+  evaluation:
+    internal: true
   coordination:
     internal: true
   inference:
