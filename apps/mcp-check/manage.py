@@ -1,4 +1,4 @@
-"""Host-side provisioning and end-to-end check for OPC and legacy isolated projects."""
+"""Host-side provisioning and end-to-end check for the active OPC project."""
 
 import json
 import os
@@ -15,17 +15,21 @@ deploy = Path(__file__).resolve().parents[2] / "deploy/compose"
 
 
 def settings(path):
-    return dict(line.split("=", 1) for line in path.read_text().splitlines()
-                if "=" in line and not line.startswith("#"))
+    return dict(
+        line.split("=", 1)
+        for line in path.read_text().splitlines()
+        if "=" in line and not line.startswith("#")
+    )
 
 
 def configure():
     global base, private, master
-    env = settings(Path(os.getenv("LLMOPS_ENV_FILE", deploy / ".env.mcp-check")))
+    env = settings(Path(os.getenv("LLMOPS_ENV_FILE", deploy / ".env")))
     port = os.getenv("MCP_PORT") or env["LITELLM_PORT"]
     base = f"http://127.0.0.1:{int(port)}"
     master = os.getenv("LITELLM_MASTER_KEY") or env["LITELLM_MASTER_KEY"]
-    private = Path(os.getenv("LLMOPS_AGENT_FILE", deploy / ".env.mcp-agent"))
+    project = os.getenv("LLMOPS_PROJECT_NAME") or "sovereignai-opc"
+    private = Path(os.getenv("LLMOPS_AGENT_FILE", deploy / f".env.mcp-agent.{project}"))
 
 
 endpoints = {
@@ -55,11 +59,16 @@ def ensure_servers():
     registered = {s["server_name"]: s for s in api("/v1/mcp/server")}
     for label, url in endpoints.items():
         if label not in registered:
-            api("/v1/mcp/server", {"server_name": label, "url": url, "transport": "http"})
+            api(
+                "/v1/mcp/server",
+                {"server_name": label, "url": url, "transport": "http"},
+            )
     current = {s["server_name"]: s for s in api("/v1/mcp/server")}
     for label, url in endpoints.items():
         server = current.get(label, {})
-        if (server.get("url") or "").rstrip("/") != url or server.get("transport") != "http":
+        if (server.get("url") or "").rstrip("/") != url or server.get(
+            "transport"
+        ) != "http":
             raise SystemExit(f"Missing or conflicting MCP endpoint: {label}")
     return {label: current[label]["server_id"] for label in endpoints}
 
@@ -86,7 +95,10 @@ def setup():
                 },
             },
         )
-    if not agent.get("enabled", True) or agent["agent_card_params"]["url"] != card["url"]:
+    if (
+        not agent.get("enabled", True)
+        or agent["agent_card_params"]["url"] != card["url"]
+    ):
         raise SystemExit("Unexpected agent endpoint")
     aid = agent["agent_id"]
     print("Agent", aid)

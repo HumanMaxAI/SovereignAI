@@ -34,7 +34,7 @@ services:
     entrypoint: ["/opt/litellm/bin/python", "-m", "uvicorn", "agent:app", "--app-dir", "/srv", "--host", "0.0.0.0", "--port", "8080"]
     volumes: ["../../apps/mcp-check/agent.py:/srv/agent.py:ro", "../../apps/mcp-check/spec.py:/srv/spec.py:ro"]
     env_file:
-      - path: ${LLMOPS_AGENT_FILE:-.env.mcp-agent}
+      - path: ${LLMOPS_AGENT_FILE:-.env.mcp-agent.${LLMOPS_PROJECT_NAME:-sovereignai-opc}}
         required: false
     networks: [agents]
     healthcheck:
