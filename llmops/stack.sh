@@ -6,16 +6,56 @@ DEPLOY="$ROOT/deploy/compose"
 ENV_FILE=${LLMOPS_ENV_FILE:-"$DEPLOY/.env"}
 
 usage() {
-    echo "Usage: $0 {init|init-db} | {opc|enterprise} <docker compose arguments>" >&2
-    echo "Operations: opc pull-models (online only) or {opc|enterprise} {doctor|smoke|eval [datasets|fetch ID|run ID [--download] [--limit N]|moonshot|performance|history|show RUN_ID] [--model ID] [--export]|benchmark [options]|backup <file>|restore-check <file>}" >&2
+    echo "Usage: $0 {init|init-db|init-langfuse} | {opc|enterprise} <docker compose arguments>" >&2
+    echo "Operations: opc pull-chat | opc pull-models (online only) or {opc|enterprise} {doctor|smoke|eval [datasets|fetch ID|run ID [--download] [--limit N] [--lens]|lens RUN_ID|moonshot|performance|history|show RUN_ID] [--model ID] [--export]|benchmark [options]|backup <file>|restore-check <file>}" >&2
+    echo "Run without arguments for the menu, or use opc {minimal|standard|advanced} [command]." >&2
     echo "Set LLMOPS_ONLINE=1 only while provisioning model artifacts." >&2
     exit 2
 }
 
-[ "$#" -gt 0 ] || usage
+if [ "$#" -eq 0 ] || { [ "$#" -eq 1 ] && [ "$1" = opc ]; }; then
+    cat >&2 <<'MENU'
+SovereignAI  /  OPC
+  1  最简版   Minimal    多模型网关   LiteLLM、Ollama、PostgreSQL、Redis
+  2  标准版   Standard   最简版 + MCP、测试 Agent（含外部工具）
+  3  高级版   Advanced   标准版 + Langfuse 观测
+  q  退出
+切换模式会停止本项目不再使用的可选服务，保留数据卷。启动不会下载模型。
+MENU
+    while :; do
+        printf '请选择 [1/2/3/q]，默认 1 > ' >&2
+        IFS= read -r choice || exit 2
+        case "$choice" in
+            1|'') set -- opc minimal; break ;;
+            2) set -- opc standard; break ;;
+            3) set -- opc advanced; break ;;
+            q|Q) exit 0 ;;
+            *) echo "请输入 1、2、3 或 q。" >&2 ;;
+        esac
+    done
+fi
 MODE=$1
 shift
 case "$MODE" in
+    init-langfuse)
+        [ "$#" -eq 0 ] || usage
+        if [ ! -e "$ENV_FILE" ]; then
+            sh "$ROOT/llmops/stack.sh" init
+        fi
+        if [ -f "$ENV_FILE.langfuse" ]; then
+            echo "Reusing existing Langfuse credentials: $ENV_FILE.langfuse"
+            exit 0
+        fi
+        umask 077
+        (
+            set -C
+            for name in DB REDIS CLICKHOUSE S3 AUTH SALT ENCRYPTION PASSWORD PUBLIC SECRET; do
+                value=$(openssl rand -hex 32)
+                printf 'LF_%s=%s\n' "$name" "$value"
+            done > "$ENV_FILE.langfuse"
+        )
+        exit 0
+        ;;
     init-db)
         [ "$#" -eq 0 ] || usage
         [ -f "$ENV_FILE" ] || { echo "Run $0 init first." >&2; exit 1; }
@@ -63,6 +103,27 @@ case "$MODE" in
     *) usage ;;
 esac
 [ "$#" -gt 0 ] || usage
+PRESET=custom
+case "$MODE:$1" in
+    opc:minimal|opc:standard|opc:advanced|opc:unified)
+        PRESET=$1
+        shift
+        if [ "$#" -eq 0 ]; then set -- up -d --wait; fi
+        case "$PRESET" in
+            minimal|standard)
+                tools=0
+                if [ "$PRESET" = standard ]; then tools=1; fi
+                export LLMOPS_MCP="$tools" LLMOPS_AGENT="$tools" LLMOPS_LANGFUSE=0
+                if [ "$1" = up ] && [ ! -e "$ENV_FILE" ]; then sh "$ROOT/llmops/stack.sh" init; fi
+                ;;
+            advanced|unified)
+                export LLMOPS_MCP=1 LLMOPS_AGENT=1 LLMOPS_LANGFUSE=1
+                if [ "$1" = up ]; then sh "$ROOT/llmops/stack.sh" init-langfuse; fi
+                ;;
+        esac
+        ;;
+esac
+export LLMOPS_PRESET="$PRESET"
 if [ "$1" = eval ] && { [ "${2:-}" = datasets ] || [ "${2:-}" = fetch ]; }; then
     shift
     exec python3 "$ROOT/evaluation/moonshot/catalog.py" "$@"
@@ -76,6 +137,15 @@ PROJECT=${LLMOPS_PROJECT_NAME:-"sovereignai-$MODE"}
 case "$PROJECT" in
     ''|*[!a-z0-9_-]*|[-_]*) echo "Invalid LLMOPS_PROJECT_NAME." >&2; exit 2 ;;
 esac
+case "${LLMOPS_MCP:-0}:${LLMOPS_AGENT:-0}" in
+    0:0) ;;
+    1:0|0:1|1:1)
+        [ "$MODE" = opc ] || usage
+        export LLMOPS_MCP=1
+        export LLMOPS_AGENT_FILE="$DEPLOY/.env.mcp-agent.$PROJECT"
+        ;;
+    *) echo "LLMOPS_MCP and LLMOPS_AGENT must be 0 or 1." >&2; exit 2 ;;
+esac
 ONLINE=${LLMOPS_ONLINE:-0}
 case "$ONLINE" in
     0|1) ;;
@@ -83,21 +153,131 @@ case "$ONLINE" in
 esac
 # Explicit files make invocation independent of the working directory.
 OVERLAY=$(mktemp)
-trap 'rm -f "$OVERLAY"' EXIT
+MODEL_OVERLAY=$(mktemp)
+trap 'rm -f "$OVERLAY" "$MODEL_OVERLAY"' EXIT
 python3 "$ROOT/llmops/scripts/catalogue.py" "$MODE" "$ONLINE" > "$OVERLAY"
 compose() {
-    if [ "$ONLINE" = 1 ]; then
-        set -- -f "$DEPLOY/compose.online.yaml" "$@"
+    if [ -s "$MODEL_OVERLAY" ]; then
+        set -- -f "$MODEL_OVERLAY" "$@"
+    fi
+    case "${LLMOPS_LANGFUSE:-0}" in
+        1) set -- --env-file "$ENV_FILE.langfuse" -f "$DEPLOY/compose.langfuse.yaml" "$@" ;;
+        0) ;;
+        *) echo "LLMOPS_LANGFUSE must be 0 or 1" >&2; exit 2 ;;
+    esac
+    if [ "${LLMOPS_MCP:-0}" = 1 ]; then
+        set -- -f "$DEPLOY/compose.mcp-check.yaml" "$@"
+        if [ "${LLMOPS_AGENT:-0}" = 1 ]; then set -- --profile agent "$@"; fi
     fi
     docker compose --project-name "$PROJECT" \
         --env-file "$DEPLOY/images.lock.env" --env-file "$ENV_FILE" \
         -f "$DEPLOY/compose.yaml" -f "$OVERLAY" -f "$DEPLOY/compose.$MODE.yaml" "$@"
 }
+manage_mcp() {
+    endpoint=$(compose port litellm 4000)
+    LLMOPS_ENV_FILE="$ENV_FILE" MCP_PORT="${endpoint##*:}" \
+        python3 "$ROOT/apps/mcp-check/manage.py" "$1"
+}
+prepare_models() {
+    # Resolve the same external volume and pinned Python image as Compose.
+    cache=$(compose config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["volumes"]["ollama-models"]["name"])')
+    image=$(compose config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["services"]["litellm"]["image"])')
+    case "$cache" in
+        ''|[!a-zA-Z0-9]*|*[!a-zA-Z0-9_.-]*|*_ollama-data)
+            echo "Use a dedicated named Docker volume for the model cache." >&2; exit 2 ;;
+    esac
+    models=$(compose config --format json | python3 -c '
+import json, sys
+env = json.load(sys.stdin)["services"]["litellm"]["environment"]
+print(env["MODEL_NAME"])
+for name in env.get("EXTRA_ROUTES", "").split(","):
+    if name:
+        print(env[name.upper() + "_MODEL"])')
+    docker volume create "$cache" >/dev/null
+    homes=$(docker volume ls --filter label=com.docker.compose.volume=ollama-data --format '{{.Name}}')
+    set --
+    for home in $homes; do
+        if [ "$cache" != sovereignai-ollama-models ]; then
+            continue
+        fi
+        case "$home" in
+            "${PROJECT}_ollama-data"|sovereignai-opc_ollama-data|opc-test-*_ollama-data|sai-mcp-check_ollama-data)
+                set -- "$@" -v "$home:/legacy/$home:ro" ;;
+        esac
+    done
+    set -- "$@" -v "$cache:/models" --entrypoint /opt/litellm/bin/python "$image" -I -B -
+    while IFS= read -r model; do
+        set -- "$@" "$model"
+    done <<EOF
+$models
+EOF
+    docker run --rm -i --network none --read-only --user 0:0 --cap-drop ALL \
+        --cap-add CHOWN --cap-add SETUID --cap-add SETGID --security-opt no-new-privileges \
+        "$@" < "$ROOT/llmops/scripts/model_cache.py" > "$MODEL_OVERLAY"
+}
+stop_extras() {
+    # Only stop known optional services of this project. Leave volumes and other projects intact.
+    running=$(docker ps --filter "label=com.docker.compose.project=$PROJECT" \
+        --format '{{.ID}} {{.Label "com.docker.compose.service"}}')
+    set --
+    while read -r id service; do
+        case "$service" in
+            mcp-agent|clock|weather)
+                if [ "$PRESET" = minimal ]; then set -- "$@" "$id"; fi ;;
+            langfuse|lf-worker|lf-db|lf-minio|lf-redis|lf-clickhouse)
+                set -- "$@" "$id" ;;
+        esac
+    done <<EOF
+$running
+EOF
+    if [ "$#" -gt 0 ]; then docker stop "$@"; fi
+}
 case "$1" in
+    up|create|run)
+        if [ "$MODE" = opc ]; then prepare_models; fi
+        if [ "$1" = up ] && [ "${LLMOPS_MCP:-0}" = 1 ]; then
+            compose up -d --wait litellm clock weather
+            if [ "${LLMOPS_AGENT:-0}" = 1 ]; then
+                manage_mcp setup
+            else
+                manage_mcp servers
+            fi
+        fi
+        compose "$@"
+        case "$PRESET:$1" in
+            minimal:up|standard:up) stop_extras ;;
+        esac
+        ;;
+    mcp-smoke)
+        [ "${LLMOPS_AGENT:-0}" = 1 ] || usage
+        manage_mcp check
+        ;;
     backup|restore-check)
         [ "$#" -eq 2 ] || usage
         command -v python3 >/dev/null
         python3 "$ROOT/llmops/scripts/database.py" "$1" "$MODE" "$2"
+        ;;
+    pull-chat)
+        [ "$#" -eq 1 ] && [ "$MODE" = opc ] && [ "$ONLINE" = 0 ] || usage
+        prepare_models
+        compose up -d --no-deps --wait inference
+        if compose exec -T litellm /opt/litellm/bin/python /etc/sovereignai/smoke.py check-chat; then
+            exit 0
+        else
+            code=$?
+            [ "$code" = 44 ] || exit "$code"
+        fi
+        MODEL=$(compose exec -T litellm /opt/litellm/bin/python -c 'import os; print(os.environ["MODEL_NAME"])')
+        [ -n "$MODEL" ] || exit 1
+        (
+            offline_overlay=$OVERLAY
+            OVERLAY=$(mktemp)
+            trap 'rm -f "$OVERLAY"' EXIT
+            python3 "$ROOT/llmops/scripts/catalogue.py" opc 1 > "$OVERLAY"
+            trap 'rm -f "$OVERLAY"; OVERLAY=$offline_overlay; compose up -d --no-deps --wait inference || exit 1' EXIT
+            compose up -d --no-deps --wait inference
+            compose exec -T inference /usr/bin/ollama pull "$MODEL"
+        )
         ;;
     pull-models)
         [ "$#" -eq 1 ] && [ "$MODE" = opc ] && [ "$ONLINE" = 1 ] || usage
@@ -107,6 +287,26 @@ case "$1" in
         ACTION=$1
         shift
         python3 "$ROOT/evaluation/cli.py" "$MODE" "$PROJECT" "$ACTION" "$@"
+        ;;
+    langfuse-cleanup)
+        [ "$#" -eq 1 ] || usage
+        # Only retired Compose volumes, never current stores or unrelated projects.
+        unused=$(docker volume ls --filter "label=com.docker.compose.project=$PROJECT" \
+            --filter dangling=true --format '{{.Name}} {{.Label "com.docker.compose.volume"}}')
+        while read -r volume key; do
+            case "$key" in
+                lf-db|lf-redis|lf-clickhouse|lf-minio|lf-v4-db)
+                    [ "$volume" = "${PROJECT}_$key" ] || continue
+                    docker volume rm "$volume"
+                    ;;
+            esac
+        done <<EOF
+$unused
+EOF
+        ;;
+    langfuse-smoke)
+        [ "${LLMOPS_LANGFUSE:-0}" = 1 ] || usage
+        compose exec -T litellm /opt/litellm/bin/python /etc/sovereignai/lf_export.py
         ;;
     smoke)
         [ "$#" -eq 1 ] || usage

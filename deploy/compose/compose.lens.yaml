@@ -1,0 +1,11 @@
+services:
+  litellm:
+    env_file: [.env.lens]
+    environment:
+      LITELLM_LENS_URL: http://sovereign-lens:4318
+      LITELLM_LENS_PUBLIC_URL: http://localhost:4318
+    networks: [lens-link]
+networks:
+  lens-link:
+    external: true
+    name: ${LLMOPS_PROJECT_NAME:-sovereignai-opc}_lens-link

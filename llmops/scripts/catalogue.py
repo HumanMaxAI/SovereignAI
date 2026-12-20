@@ -1,4 +1,5 @@
 """Render non-secret Compose overrides for the selected inference catalogue."""
+from ipaddress import IPv4Network
 import json
 import os
 from pathlib import Path
@@ -44,9 +45,27 @@ def worker(model, entry, prefix, online):
     }
 
 
+def network_overrides(cidr, online, langfuse):
+    try:
+        block = IPv4Network(cidr)
+        if block.prefixlen != 24 or not any(block.subnet_of(IPv4Network(pool))
+                                            for pool in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")):
+            raise ValueError
+    except ValueError:
+        sys.exit("LLMOPS_NETWORK_CIDR requires an unused RFC1918 IPv4 /24 network.")
+    # Reserve slots even when features are disabled to keep existing subnets stable.
+    names = ["gateway", "evaluation", "coordination", "inference", "database",
+             "provisioning" if online else None]
+    names.extend(["lf-link", "lf-data", "lf-ui"] if langfuse else [None] * 3)
+    if os.getenv("LLMOPS_MCP") == "1":
+        names.extend(["tools", "agents", "weather-egress"])
+    return {name: {"ipam": {"config": [{"subnet": str(subnet)}]}}
+            for name, subnet in zip(names, block.subnets(new_prefix=28)) if name}
+
+
 def render(profile, catalogue, online):
-    entries = catalogue[profile]
     opc = profile == "opc"
+    entries = catalogue[profile]
     env = {"EXTRA_ROUTES": ",".join(entries)}
     gateway = {"environment": env, "depends_on": {}}
     services = {"litellm": gateway}
@@ -59,6 +78,8 @@ def render(profile, catalogue, online):
     switch = "${OPC_RESPONSE_CACHE:-true}" if opc else "${ENTERPRISE_RESPONSE_CACHE:-false}"
     env["RESPONSE_CACHE_ENABLED"] = switch
     config = config.replace("RESPONSE_CACHE_ENABLED", switch)
+    if os.getenv("LLMOPS_LANGFUSE") == "1":
+        config = config.replace('["cache_policy.handler"]', '["cache_policy.handler", "lf_export.handler"]')
     routes = []
     for name, entry in entries.items():
         kind = entry["type"]
@@ -96,7 +117,13 @@ def render(profile, catalogue, online):
         raise ValueError("GPU indices must be unique")
     extra = "".join("  - " + json.dumps(route) + "\n" for route in routes)
     config = config.replace("# Additional catalogue routes", extra.rstrip())
-    return {"services": services, "volumes": volumes, "configs": {"routes": {"content": config}}}
+    result = {"services": services, "volumes": volumes, "configs": {"routes": {"content": config}}}
+    if online:
+        services.setdefault("inference", {})["networks"] = ["provisioning"]
+        result["networks"] = {"provisioning": {}}
+    if cidr := os.getenv("LLMOPS_NETWORK_CIDR"):
+        result["networks"] = network_overrides(cidr, online, os.getenv("LLMOPS_LANGFUSE") == "1")
+    return result
 
 
 if __name__ == "__main__":

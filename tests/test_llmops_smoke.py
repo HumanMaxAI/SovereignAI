@@ -53,13 +53,22 @@ class SmokeProbeTests(unittest.TestCase):
         self.addCleanup(server.shutdown)
         return f"http://127.0.0.1:{server.server_port}"
 
+    def test_model_cache_hit_and_error_never_pull(self):
+        with patch("llmops.scripts.smoke.urlopen") as pull, patch("llmops.scripts.smoke.request") as check:
+            check.return_value = (200, b"")
+            pull_models()
+            check.return_value = (503, b"")
+            with self.assertRaises(RuntimeError):
+                pull_models()
+            pull.assert_not_called()
+
     def test_catalogue_provisioning_and_endpoint_selection(self):
         models = ["qwen3.5:2b", "qwen3:1.7b", "qwen3-embedding:0.6b", "gemma4:e2b-it-qat"]
         with patch.dict(os.environ, EXTRA_ROUTES="reasoning,embedding,gemma",
                         INFERENCE_MODEL="ollama_chat/" + models[0], GEMMA_TYPE="chat", GEMMA_MODEL=models[3],
                         REASONING_TYPE="reasoning", REASONING_MODEL=models[1],
                         EMBEDDING_TYPE="embedding", EMBEDDING_MODEL=models[2]):
-            with patch("llmops.scripts.smoke.urlopen", side_effect=[
+            with patch("llmops.scripts.smoke.request", return_value=(404, b"")), patch("llmops.scripts.smoke.urlopen", side_effect=[
                 io.BytesIO(b'{"status":"success"}') for _ in models
             ]) as pull:
                 pull_models()

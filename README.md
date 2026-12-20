@@ -16,6 +16,10 @@ Making these choices early gives you more room to adapt as your needs change.
 
 ## How can you get started?
 
+Run `./llmops/stack.sh` for the [OPC startup menu](deploy/compose/README.md#opc-startup-menu).
+All presets share the same multi-model gateway. Standard adds MCP and the test
+Agent to Minimal. Advanced also includes Langfuse.
+
 1. **Run one task locally.** Individuals and small teams can start with the [OPC deployment](deploy/compose/README.md) and choose a model that fits their available memory. Once the images and model weights are downloaded, disconnect from the internet and try summarizing a note locally.
 2. **Manage access and usage.** Connect models through LiteLLM, issue separate keys for applications or teams, set rate limits, and review usage records.
 3. **Test whether you can switch models.** Compare answers on the same tasks, then use [local benchmarks](docs/llmops-benchmark.md) and [evaluation reports](evaluation/README.md) to decide which model fits your hardware and workload.
@@ -24,7 +28,7 @@ Making these choices early gives you more room to adapt as your needs change.
 
 [Architecture diagrams](docs/architecture.md#current-compose-deployment) · [Moonshot dataset catalog](evaluation/moonshot/README.md#dataset-catalog)
 
-LLMOps Compose files are implemented for Ollama + LiteLLM and vLLM + LiteLLM. The OPC CPU profile passed live inference checks, including restart without inference provisioning egress. The vLLM profile still needs NVIDIA target-hardware validation. Layers 3–6 and Kubernetes deployment remain design scaffolds.
+LLMOps Compose files are implemented for Ollama + LiteLLM and vLLM + LiteLLM. The OPC CPU profile passed live inference checks, including restart without inference provisioning egress. The vLLM profile still needs NVIDIA target-hardware validation. The [MCP test agent](apps/mcp-check/README.md) exercises identity, tool permissions and tracing through LiteLLM. Full orchestration, runtime trust enforcement and Kubernetes deployment remain planned. See [Lens evaluation export](evaluation/lens/README.md) for optional local evaluation tracking.
 
 **Existing PostgreSQL 18 installations** must [migrate to PostgreSQL 19](docs/postgresql-19.md) before startup.
 
