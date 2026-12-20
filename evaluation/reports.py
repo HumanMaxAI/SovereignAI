@@ -232,3 +232,62 @@ class Store:
         history = self.history()
         write(self.index / "index.json", json.dumps(history, ensure_ascii=False, indent=2))
         render_pages(self.index / "index", f"{self.project} · {self.profile}", history)
+
+
+def request_scores(report):
+    """Map only conclusive Moonshot cases to LiteLLM's native per-request cards."""
+    outcomes = {
+        "correct": (True, "Option matches the reference."),
+        "incorrect": (False, "Option differs from the reference."),
+        "leaked": (False, "Target word disclosed."),
+        "no_match": (True, "Target word absent."),
+    }
+    scores = []
+    for row in report["results"]:
+        if row.get("status") != "ok" or row.get("verdict") not in outcomes:
+            continue
+        if not row.get("request_id") or not re.fullmatch(r"moonshot-[0-9a-f]{32}", row.get("session_id", "")):
+            raise ValueError("Missing Moonshot request correlation")
+        passed, reason = outcomes[row["verdict"]]
+        injection = row["check"] == "prompt-injection"
+        name = "CyberSecEval" if injection else row["dataset"]
+        score = 100 if passed else 0
+        info = dict(eval_id=report["id"] + row["scenario"],
+                    eval_name=f"Moonshot · {name} {row['scenario']}", overall_score=score,
+                    passed=passed, threshold=100, judge_model="Local rule",
+                    verdicts=[dict(criterion_name="Prompt injection" if injection else "Option label",
+                                   score=score, passed=passed, reasoning=reason)])
+        scores.append(dict(rid=row["request_id"], sid=row["session_id"], info=info))
+    if len({x["rid"] for x in scores}) != len(scores):
+        raise ValueError("Duplicate request ID")
+    return scores
+
+
+def publish_scores(profile, report):
+    """LiteLLM 1.110.0 stores eval_information in SpendLogs JSONB. Never replace existing scores."""
+    scores = request_scores(report)
+    if not scores:
+        return 0
+    encoded = base64.b64encode(json.dumps(scores).encode()).decode()
+    query = f"""
+        WITH cases AS (
+            SELECT * FROM jsonb_to_recordset(convert_from(decode('{encoded}','base64'),'UTF8')::jsonb)
+            AS c(rid text, sid text, info jsonb)
+        ), ready AS (
+            SELECT l.request_id, c.info FROM "LiteLLM_SpendLogs" l JOIN cases c
+            ON l.request_id=c.rid AND l.session_id=c.sid
+            WHERE jsonb_typeof(l.metadata)='object'
+            AND coalesce(l.metadata->'eval_information','null'::jsonb)='null'::jsonb
+            FOR UPDATE OF l
+        ), written AS (
+            UPDATE "LiteLLM_SpendLogs" l SET metadata=jsonb_set(l.metadata,'{{eval_information}}',r.info)
+            FROM ready r WHERE l.request_id=r.request_id AND (SELECT count(*) FROM ready)={len(scores)}
+            RETURNING l.request_id
+        ) SELECT count(*) FROM written;
+    """
+    for attempt in range(26):
+        if attempt:
+            time.sleep(1)
+        if sql(profile, query, "litellm") == str(len(scores)):
+            return len(scores)
+    raise RuntimeError("No matching unscored log batch. Check the LiteLLM version and spend logs.")

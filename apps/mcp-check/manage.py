@@ -1,7 +1,9 @@
-"""Host-side provisioning and end-to-end check for the isolated Compose project."""
+"""Host-side provisioning and end-to-end check for OPC and legacy isolated projects."""
 
 import json
+import os
 import sys
+import tempfile
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -10,18 +12,32 @@ from uuid import uuid4
 from spec import card, name, tools
 
 deploy = Path(__file__).resolve().parents[2] / "deploy/compose"
-env = dict(
-    line.split("=", 1)
-    for line in (deploy / ".env.mcp-check").read_text().splitlines()
-    if "=" in line
-)
-base = "http://127.0.0.1:" + env["LITELLM_PORT"]
-private = deploy / ".env.mcp-agent"
+
+
+def settings(path):
+    return dict(line.split("=", 1) for line in path.read_text().splitlines()
+                if "=" in line and not line.startswith("#"))
+
+
+def configure():
+    global base, private, master
+    env = settings(Path(os.getenv("LLMOPS_ENV_FILE", deploy / ".env.mcp-check")))
+    port = os.getenv("MCP_PORT") or env["LITELLM_PORT"]
+    base = f"http://127.0.0.1:{int(port)}"
+    master = os.getenv("LITELLM_MASTER_KEY") or env["LITELLM_MASTER_KEY"]
+    private = Path(os.getenv("LLMOPS_AGENT_FILE", deploy / ".env.mcp-agent"))
+
+
+endpoints = {
+    "clock": "http://clock:8000/mcp",
+    "weather": "http://weather:8000/mcp",
+    "context7": "https://mcp.context7.com/mcp",
+}
 
 
 def api(path, data=None, key=None, trace=None):
     headers = {
-        "Authorization": "Bearer " + (key or env["LITELLM_MASTER_KEY"]),
+        "Authorization": "Bearer " + (key or master),
         "Content-Type": "application/json",
     }
     if trace:
@@ -35,10 +51,21 @@ def api(path, data=None, key=None, trace=None):
         return json.load(response)
 
 
+def ensure_servers():
+    registered = {s["server_name"]: s for s in api("/v1/mcp/server")}
+    for label, url in endpoints.items():
+        if label not in registered:
+            api("/v1/mcp/server", {"server_name": label, "url": url, "transport": "http"})
+    current = {s["server_name"]: s for s in api("/v1/mcp/server")}
+    for label, url in endpoints.items():
+        server = current.get(label, {})
+        if (server.get("url") or "").rstrip("/") != url or server.get("transport") != "http":
+            raise SystemExit(f"Missing or conflicting MCP endpoint: {label}")
+    return {label: current[label]["server_id"] for label in endpoints}
+
+
 def setup():
-    if private.exists():
-        raise SystemExit("Agent credentials already provisioned")
-    servers = {s["server_name"]: s["server_id"] for s in api("/v1/mcp/server")}
+    servers = ensure_servers()
     permissions = {servers[s]: v for s, v in tools.items()}
     scope = {
         "mcp_servers": list(permissions),
@@ -59,10 +86,27 @@ def setup():
                 },
             },
         )
-    if agent["agent_card_params"]["url"] != card["url"]:
+    if not agent.get("enabled", True) or agent["agent_card_params"]["url"] != card["url"]:
         raise SystemExit("Unexpected agent endpoint")
     aid = agent["agent_id"]
     print("Agent", aid)
+    if private.exists():
+        creds = settings(private)
+        if creds.get("AGENT_ID") == aid and creds.get("AGENT_KEY"):
+            try:
+                # A valid agent key must be rejected when the trace header is absent.
+                api("/mcp-rest/tools/list", key=creds["AGENT_KEY"])
+            except HTTPError as error:
+                with error:
+                    detail = error.read().decode(errors="replace")
+                if error.code == 400 and "x-litellm-trace-id" in detail:
+                    print("Reusing trace-bound agent key")
+                    return
+                if error.code != 401:
+                    raise
+            else:
+                raise SystemExit("Agent key accepted without required trace ID")
+
     k = api(
         "/key/generate",
         {
@@ -79,9 +123,9 @@ def setup():
     )
     if k.get("agent_id") != aid:
         raise SystemExit("Missing key binding")
-    with private.open("x") as f:
-        private.chmod(0o600)
+    with tempfile.NamedTemporaryFile("w", dir=private.parent, delete=False) as f:
         f.write(f"AGENT_ID={aid}\nAGENT_KEY={k['key']}\n")
+    os.replace(f.name, private)
     print("Bound", k["key_alias"], k.get("expires"))
 
 
@@ -144,7 +188,10 @@ def verify():
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["setup"]:
+    configure()
+    if sys.argv[1:] == ["servers"]:
+        ensure_servers()
+    elif sys.argv[1:] == ["setup"]:
         setup()
     elif sys.argv[1:] == ["check"]:
         verify()

@@ -1,25 +1,26 @@
 # Sovereign MCP check
 
-在独立的 sai-mcp-check 环境复跑，使用仓库根目录执行以下命令。
+## 推荐使用统一 OPC
+
+在仓库根目录执行，沿用当前 OPC 的项目、环境文件和网络设置。若此前在同一个终端导出了旧项目的变量，先执行 `unset LLMOPS_PROJECT_NAME LLMOPS_ENV_FILE` 切回默认 OPC。
 
 ```sh
-python3 apps/mcp-check/manage.py check
+./llmops/stack.sh opc unified
+./llmops/stack.sh opc unified ps
+./llmops/stack.sh opc unified mcp-smoke
+./llmops/stack.sh opc unified langfuse-smoke
 ```
 
-主机脚本读取本机 .env.mcp-check 的管理员密钥核对注册信息并通过 LiteLLM A2A 发起 check。脚本另用 Agent 专用密钥测试缺少追踪标识、越权调用 unix_time 和 daily_forecast 三种拒绝场景。容器只获得 .env.mcp-agent 中的 Agent ID 和短期密钥，连接独立内部网络，无对外端口。不要提交这两个文件。
+`unified` 同时启用 `LLMOPS_MCP=1`、`LLMOPS_AGENT=1` 和 `LLMOPS_LANGFUSE=1`，不带子命令等价于 `up -d --wait`。也可分别导出开关后用 `opc up -d --wait`。Agent 自动启用 MCP。后续管理请保留相同开关或使用 `opc unified down`。如原有部署使用了 `LLMOPS_NETWORK_CIDR`，请继续导出同一个网段。
+
+启动先等待网关、Clock 和 Weather 就绪，再注册两个本地服务与远程 Context7。发现同名地址冲突时中止。测试 Agent 凭据保存到 `deploy/compose/.env.mcp-agent.<项目名>`。重新启动会复用有效密钥，收到 HTTP 401 后换发 24 小时密钥。旧项目的数据库和密钥不迁移。模型沿用现有缓存，不自动下载。
+
+MCP 测试通过网关调用 Agent，访问天气与 Context7 服务。它不调用模型。Langfuse 测试另发一次模型请求，验证推理观测。两者共用网关，目前没有把每次工具调用导出为独立 Langfuse span。
+
+## 验收范围
+
+测试脚本检查缺少追踪标识、越权调用 unix_time 和 daily_forecast 三种拒绝场景。Agent 容器只获得自己的 ID 和短期密钥，连接独立内部网络，无对外端口。
 
 Agent 仅支持同步 message/send 的 check 指令。它通过 LiteLLM REST 发现四个工具，读取 UTC 时间、新加坡天气，并用 Context7 返回的库 ID 查询 FastAPI 入门文档。外部服务需要联网。该固定流程不加载模型。按返回的 trace_id 在 LiteLLM 用量记录中查找同一 session_id 的一次 asend_message 和四次 call_mcp_tool，并核对 agent_id。Trace ID 只用于关联，身份依据是绑定到注册记录的虚拟密钥。
-
-## 首次部署或密钥过期
-
-前提是独立 OPC 测试栈已运行，已在 LiteLLM 中注册 clock、weather、context7。若密钥已过期，先移走旧的 deploy/compose/.env.mcp-agent 文件。setup 会复用同名注册记录，签发 24 小时密钥。旧密钥不会自动撤销，提前换发请在 LiteLLM 中撤销旧密钥。
-
-```sh
-export LLMOPS_PROJECT_NAME=sai-mcp-check
-export LLMOPS_ENV_FILE="$PWD/deploy/compose/.env.mcp-check"
-python3 apps/mcp-check/manage.py setup
-./llmops/stack.sh opc -f "$PWD/deploy/compose/compose.mcp-check.yaml" --profile agent up -d litellm mcp-agent
-python3 apps/mcp-check/manage.py check
-```
 
 管理端可在 Agents 查看 sovereign-mcp-check，在 Virtual Keys 按别名查找绑定凭据。当前测试只验证机器身份、工具授权和追踪，未配置最终用户委托或人工审批。

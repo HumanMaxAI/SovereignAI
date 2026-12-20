@@ -2,6 +2,33 @@
 
 Each project runs LiteLLM, PostgreSQL, Redis and one or more inference containers. Two one-shot jobs, `postgres-init` and `litellm-migrate`, prepare the application role and schema before the gateway starts. Choose exactly one backend overlay: OPC uses Ollama; enterprise uses vLLM. Both include PostgreSQL. Use the model ID returned by `GET /v1/models` in OpenAI-compatible requests.
 
+## OPC startup menu
+
+Run `./llmops/stack.sh` to choose Minimal (multi-model gateway, default), Standard
+(Minimal plus MCP and the test Agent), or Advanced (Standard plus Langfuse).
+For scripts use `./llmops/stack.sh opc minimal`, `opc standard` or `opc advanced`.
+Append `ps`, `config --services` or `down` for the selected preset. The existing
+`opc unified` command aliases Advanced. Switching from Advanced to Standard stops only
+the Langfuse stack. Minimal also stops the local MCP tools and test Agent.
+Volumes and database registrations persist. Presets share one project and
+model storage. Models must be provisioned separately.
+
+## Compose files
+
+Use `llmops/stack.sh` to select the files for one project.
+
+| File | Purpose |
+| --- | --- |
+| compose.yaml | Shared gateway, storage, migrations and evaluation |
+| compose.opc.yaml | Ollama backend |
+| compose.enterprise.yaml | vLLM backend |
+| compose.mcp-check.yaml | Optional MCP tools and test Agent |
+| compose.langfuse.yaml | Optional local observability |
+| compose.lens.yaml | Optional connection to an existing Lens stack |
+
+The catalogue renderer adds the temporary provisioning network only when
+requested. No separate Compose project is needed for model downloads.
+
 ## Requirements
 
 - Docker Engine/Desktop with a running daemon and Compose 2.24 or newer.
@@ -85,7 +112,16 @@ LLMOPS_ONLINE=1 ./llmops/stack.sh opc down
 ./llmops/stack.sh opc exec -T litellm /opt/litellm/bin/python /etc/sovereignai/smoke.py
 ```
 
-Ollama models and registry keys persist in the project's `ollama-data` volume. The selected DHI image is CPU-only. GPU acceleration requires a separately verified image/device overlay.
+OPC startup checks the shared `sovereignai-ollama-models` volume and legacy
+Ollama homes for complete model manifests and matching blob sizes. It chooses
+one store, prioritizing the configured chat model and then catalogue coverage.
+Legacy stores are mounted directly at the `.ollama/models` subpath, with no
+model copies. Do not delete the selected volume. New project homes have their
+own registry keys. Run `./llmops/stack.sh opc up -d --wait` to apply selection.
+Startup does not download models. Explicit pulls write to the selected store.
+Models split across other volumes are not merged. Set `LLMOPS_MODEL_VOLUME` to
+a dedicated models-only volume to bypass legacy detection. Hosted runners use
+their own Docker engine. The selected DHI image is CPU-only. GPU acceleration requires a separately verified image/device overlay.
 
 ## Enterprise host: vLLM + LiteLLM
 
@@ -221,3 +257,78 @@ Temporary acceptance containers, test volumes, keys, and private backups were re
 - [DHI LiteLLM](https://hub.docker.com/hardened-images/catalog/dhi/litellm/guides), [DHI Ollama](https://hub.docker.com/hardened-images/catalog/dhi/ollama/guides), and [DHI vLLM](https://hub.docker.com/hardened-images/catalog/dhi/vllm-openai/guides) runtime contracts
 - [LiteLLM configuration](https://docs.litellm.ai/docs/proxy/configs), [Ollama provider](https://docs.litellm.ai/docs/providers/ollama), and [health endpoints](https://docs.litellm.ai/docs/proxy/health)
 - [PostgreSQL Docker Official Image](https://hub.docker.com/_/postgres), [LiteLLM database migrations](https://docs.litellm.ai/docs/proxy/database_migrations), and [virtual keys](https://docs.litellm.ai/docs/proxy/virtual_keys)
+
+### Unified OPC with MCP, test Agent and Langfuse
+
+Run `./llmops/stack.sh opc unified` for the combined stack. Keep the same
+project, environment file and network CIDR across invocations. Use
+`./llmops/stack.sh opc unified ps`, then `opc unified mcp-smoke` and
+`opc unified langfuse-smoke` with the same script. See the
+[Agent guide](../../apps/mcp-check/README.md) for registration and key renewal.
+The test calls external weather and Context7 endpoints. Plain OPC remains opt-in
+via LLMOPS_MCP, LLMOPS_AGENT (implies MCP) and LLMOPS_LANGFUSE.
+
+### Optional local Langfuse v4
+
+From the repository root, initialize the environment and start OPC:
+
+```sh
+./llmops/stack.sh init-langfuse
+export LLMOPS_LANGFUSE=1
+# First run only, when local models are missing:
+LLMOPS_ONLINE=1 ./llmops/stack.sh opc up -d --wait
+LLMOPS_ONLINE=1 ./llmops/stack.sh opc pull-models
+./llmops/stack.sh opc up -d --wait
+./llmops/stack.sh opc langfuse-smoke
+```
+
+Replace `opc` with `enterprise` for GPU serving. Keep the flag set for subsequent
+Compose commands. The first command creates the stack environment and its private Langfuse sibling
+(default `deploy/compose/.env.langfuse`) if missing. Existing files are preserved.
+Preserve this file with the volumes. Sign in at http://localhost:3000 as
+`admin@example.org` with LF_PASSWORD from that file. Override LF_PORT if needed.
+Avoid sharing rendered Compose output because it includes credentials.
+
+The smoke check sends one unique request through LiteLLM and polls the local
+Langfuse API for the corresponding generation, model and token count. The
+callback sends timing, status, opaque IDs, model name and token counts only.
+Errors omit exception details. Delivery is best effort without retry or durable
+buffering. Repeated provider response IDs share a trace. The callback uses OTLP/HTTP JSON and verifies results via Observations v2.
+Run `docker login dhi.io` before the first pull. The overlay uses
+the same locked Redis and PostgreSQL images as the gateway, with dedicated
+storage. The PostgreSQL 19 volume is separate from previous PostgreSQL 18
+data. Migrate existing data via dump/restore before switching if needed.
+Update Web and Worker together in images.lock.env. Only MinIO tracks a
+floating tag because DHI MinIO requires a separate ELS entitlement.
+Registry access is required. Back up before updates and check database major
+versions for migration requirements. Fresh lf-v4 volumes keep previous v3
+storage separate. Old traces are not migrated. The UI binds to loopback. It does not
+provide agent spans, audit retention or backups.
+
+To disable without deleting storage, run these commands with the same project:
+
+```sh
+LLMOPS_LANGFUSE=1 ./llmops/stack.sh opc stop langfuse lf-worker lf-db lf-redis lf-minio lf-clickhouse
+unset LLMOPS_LANGFUSE
+./llmops/stack.sh opc up -d --no-deps --wait litellm
+```
+
+For a disposable live check, select **langfuse** in the manual **LLMOps
+container acceptance** workflow. It uses the existing DHI credentials, runs
+the OPC model locally on the runner, checks trace readback, then removes the
+test volumes. The default workflow leaves Langfuse disabled.
+
+After migration, `./llmops/stack.sh opc langfuse-cleanup` permanently removes
+unreferenced v3 Langfuse volumes and the retired v4 PostgreSQL 18 volume for
+that project. This does not check their contents. Run only after any needed
+backups. Even stopped containers protect their referenced volumes.
+
+### Docker automatic address pools exhausted
+
+Export `LLMOPS_NETWORK_CIDR=10.239.240.0/24` in the shell before running
+stack.sh to assign fixed /28 subnets to the base, provisioning and Langfuse
+networks. Replace the example with a private /24 unused by Docker, LAN and VPN.
+Use a different block per project and keep it set across invocations. When
+switching an existing stack, run `./llmops/stack.sh opc down` with its original
+settings first to recreate networks without deleting volumes. This stops that
+project's containers. Without the variable Docker allocates subnets as usual.

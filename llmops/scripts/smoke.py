@@ -28,8 +28,20 @@ def catalogue():
         yield os.environ[prefix + "_TYPE"], os.environ[prefix + "_MODEL"]
 
 
+def installed(model):
+    status, _ = request("http://inference:11434", "/api/show", payload={"model": model})
+    if status == 200:
+        print(f"Using local Ollama model: {model}")
+        return True
+    if status == 404:
+        return False
+    raise RuntimeError(f"Ollama model check failed (HTTP {status}).")
+
+
 def pull_models():
     for _, model in catalogue():
+        if installed(model):
+            continue
         payload = json.dumps({"model": model, "stream": False}).encode()
         req = Request("http://inference:11434/api/pull", data=payload,
                       headers={"Content-Type": "application/json"})
@@ -119,6 +131,8 @@ def verify_coordination():
 
 if __name__ == "__main__":
     try:
+        if sys.argv[1:] == ["check-chat"]:
+            sys.exit(0 if installed(os.environ["MODEL_NAME"]) else 44)
         if sys.argv[1:] == ["pull-models"]:
             pull_models()
             sys.exit(0)

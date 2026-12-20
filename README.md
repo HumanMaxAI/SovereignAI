@@ -2,11 +2,33 @@
 
 English | [简体中文](README.zh-CN.md)
 
+## What is sovereign AI?
+
+Sovereign AI means you can decide where your data is processed, which models you use, and who has access. It also means you can change models or move workloads when your needs change.
+
+**Countries, enterprises, one-person companies (OPCs), and individuals all need this control. Each can start with the equipment and tasks they already manage.** SovereignAI is an open-source stack for running, managing, and evaluating AI models on your own hardware.
+
+## Why does it matter?
+
+If you use AI to organize personal notes, you should be able to decide what leaves your computer. If you run a one-person business, you may need to keep working with client documents during a service outage. If several teams share a model, you need to know who has access, how much they use, and whether another model could do the job.
+
+Making these choices early gives you more room to adapt as your needs change.
+
+## How can you get started?
+
+Run `./llmops/stack.sh` for the [OPC startup menu](deploy/compose/README.md#opc-startup-menu).
+All presets share the same multi-model gateway. Standard adds MCP and the test
+Agent to Minimal. Advanced also includes Langfuse.
+
+1. **Run one task locally.** Individuals and small teams can start with the [OPC deployment](deploy/compose/README.md) and choose a model that fits their available memory. Once the images and model weights are downloaded, disconnect from the internet and try summarizing a note locally.
+2. **Manage access and usage.** Connect models through LiteLLM, issue separate keys for applications or teams, set rate limits, and review usage records.
+3. **Test whether you can switch models.** Compare answers on the same tasks, then use [local benchmarks](docs/llmops-benchmark.md) and [evaluation reports](evaluation/README.md) to decide which model fits your hardware and workload.
+
+## Project status
+
 [Architecture diagrams](docs/architecture.md#current-compose-deployment) · [Moonshot dataset catalog](evaluation/moonshot/README.md#dataset-catalog)
 
-An open-source AI stack for enterprises and one-person companies (OPCs), spanning self-hosted inference, model routing, governed agent execution, and agentic applications.
-
-**Status:** LLMOps Compose files are implemented for Ollama + LiteLLM and vLLM + LiteLLM. The OPC CPU profile passed live inference checks, including restart without inference provisioning egress. The vLLM profile still needs NVIDIA target-hardware validation. Layers 3–6 and Kubernetes deployment remain design scaffolds.
+LLMOps Compose files are implemented for Ollama + LiteLLM and vLLM + LiteLLM. The OPC CPU profile passed live inference checks, including restart without inference provisioning egress. The vLLM profile still needs NVIDIA target-hardware validation. Layers 3–6 and Kubernetes deployment remain design scaffolds.
 
 **Existing PostgreSQL 18 installations** must [migrate to PostgreSQL 19](docs/postgresql-19.md) before startup.
 

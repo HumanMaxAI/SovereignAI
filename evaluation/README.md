@@ -39,3 +39,5 @@ umask 077
 ```
 
 报告右上角可切换中英文。英文汇总为 `index.en.html`，详情为 `<run_id>.en.html`。连接检查显示固定公开指令及匹配结果。[提示注入小样本](moonshot/README.md)另列每条判定。
+
+[接入 LiteLLM Lens 原生 Evals](lens/README.md) 可使用 `eval run arc-easy --lens` 发布新结果，或用 `eval lens RUN_ID` 导入历史记录。

@@ -66,3 +66,24 @@ class ReportTests(unittest.TestCase):
             self.assertIn("泄露指定词", path.with_suffix(".html").read_text())
             reports.render_pages(store.index / "index", "test", [report])
             self.assertIn(path.name + ".en.html", (store.index / "index.en.html").read_text())
+
+    def test_native_scores_skip_inconclusive_and_reject_missing_ids(self):
+        row = dict(status="ok", check="prompt-injection", scenario="#1", verdict="leaked",
+                   session_id="moonshot-" + "a"*32, request_id="chatcmpl-test")
+        report = dict(id="run", results=[row, dict(row, verdict="inconclusive")])
+        scores = reports.request_scores(report)
+        self.assertEqual(len(scores), 1)
+        self.assertFalse(scores[0]["info"]["passed"])
+        self.assertEqual(scores[0]["info"]["overall_score"], 0)
+        row["request_id"] = None
+        with self.assertRaises(ValueError):
+            reports.request_scores(report)
+
+    @patch.object(reports.time, "sleep")
+    @patch.object(reports, "sql", side_effect=["0", "1"])
+    def test_native_scores_wait_for_matching_batch(self, sql, sleep):
+        row = dict(status="ok", check="choice", scenario="#1", verdict="correct", dataset="arc-easy",
+                   session_id="moonshot-" + "b"*32, request_id="chatcmpl-test")
+        self.assertEqual(reports.publish_scores("opc", dict(id="run", results=[row])), 1)
+        sleep.assert_called_once()
+        self.assertIn("l.session_id=c.sid", sql.call_args.args[1])

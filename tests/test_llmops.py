@@ -215,7 +215,11 @@ class ComposeContracts(unittest.TestCase):
         self.env["LLMOPS_PROJECT_NAME"] = "sovereignai-ci-42"
         config = self.render("opc")
         self.assertEqual(config["name"], "sovereignai-ci-42")
+        shared = config["volumes"].pop("ollama-models")
+        self.assertTrue(shared["external"])
         self.assertTrue(all(v["name"].startswith("sovereignai-ci-42_") for v in config["volumes"].values()))
+        self.env["LLMOPS_PROJECT_NAME"] = "another-branch"
+        self.assertEqual(self.render("opc")["volumes"]["ollama-models"], shared)
         self.assertTrue(all(v["name"].startswith("sovereignai-ci-42_") for v in config["networks"].values()))
 
     def test_invalid_project_name_is_rejected(self):

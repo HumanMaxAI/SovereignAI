@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import uuid
 
 if __package__:
     from . import catalog
@@ -94,7 +95,10 @@ def main():
     parser.add_argument("--dataset", choices=catalog.REGISTRY)
     parser.add_argument("--limit", type=int, help="Number of examples from the start (default 4)")
     parser.add_argument("--download", action="store_true", help="Fetch missing pinned dataset on the host")
+    parser.add_argument("--request-logs", action="store_true", help="Publish dataset scores to LiteLLM Request Logs")
     args = parser.parse_args()
+    if args.request_logs and not (args.dataset or args.prompt_injection):
+        parser.error("--request-logs requires a dataset")
     if (args.limit is not None or args.download) and not args.dataset:
         parser.error("--limit and --download require a dataset")
     if args.dataset and (args.export or args.prompt_injection):
@@ -110,12 +114,18 @@ def main():
             scorer = catalog.REGISTRY[name]["scorer"]
             config["params"]["max_tokens"] = 256 if scorer == "prompt-injection" else 16
             config.update(cases=cases, dataset=name, scorer=scorer)
+            if args.request_logs:
+                session = "moonshot-" + uuid.uuid4().hex
+                config["params"]["extra_body"]["metadata"] = {"session_id": session, "tags": ["moonshot", name]}
         result = config if args.export else probe(args.profile, config)
         if name:
             if not isinstance(result, list) or len(result) != len(cases) or any(
                     row.get("dataset") != name for row in result):
                 raise ValueError("Rebuild the Moonshot image with stack.sh PROFILE build moonshot")
             for row in result:
+                request_id = row.pop("_request_id", None)
+                if args.request_logs:
+                    row.update(request_id=request_id, session_id=session)
                 row.update(max_tokens=config["params"]["max_tokens"], revision=catalog.REVISION)
         print(json.dumps(result, ensure_ascii=False, indent=2))
     except (subprocess.CalledProcessError, json.JSONDecodeError):

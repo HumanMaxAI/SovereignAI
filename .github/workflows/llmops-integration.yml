@@ -4,6 +4,11 @@ name: LLMOps container acceptance
 # operator's explicit dispatch, never by untrusted pull-request jobs.
 on:
   workflow_dispatch:
+    inputs:
+      langfuse:
+        description: Check local Langfuse trace ingestion after OPC acceptance
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -55,11 +60,25 @@ jobs:
           ./llmops/stack.sh opc smoke
           ./llmops/stack.sh opc backup "$RUNNER_TEMP/litellm.dump"
           ./llmops/stack.sh opc restore-check "$RUNNER_TEMP/litellm.dump"
+      - name: Verify Langfuse trace and generation through LiteLLM
+        if: inputs.langfuse
+        env:
+          LLMOPS_LANGFUSE: '1'
+        run: |
+          ./llmops/stack.sh init-langfuse
+          while IFS='=' read -r name value; do
+            echo "::add-mask::$value"
+          done < "$LLMOPS_ENV_FILE.langfuse"
+          ./llmops/stack.sh opc up -d --wait --wait-timeout 420
+          ./llmops/stack.sh opc langfuse-smoke
       - name: Clean acceptance resources
         if: always()
         run: |
           if [ -f "$LLMOPS_ENV_FILE" ]; then
+            if [ -s "$LLMOPS_ENV_FILE.langfuse" ]; then
+              export LLMOPS_LANGFUSE=1
+            fi
             LLMOPS_ONLINE=1 ./llmops/stack.sh opc down --volumes --remove-orphans
           fi
           docker logout dhi.io
-          rm -f "$LLMOPS_ENV_FILE" "$RUNNER_TEMP/litellm.dump"
+          rm -f "$LLMOPS_ENV_FILE" "$LLMOPS_ENV_FILE.langfuse" "$RUNNER_TEMP/litellm.dump"

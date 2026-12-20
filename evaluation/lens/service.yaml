@@ -1,0 +1,11 @@
+services:
+  lens:
+    env_file:
+      - ${LENS_LINK_ENV:?Set LENS_LINK_ENV}
+    networks:
+      lens-link:
+        aliases: [sovereign-lens]
+networks:
+  lens-link:
+    name: ${LLMOPS_PROJECT_NAME:-sovereignai-opc}_lens-link
+    internal: true

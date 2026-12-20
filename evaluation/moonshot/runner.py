@@ -38,6 +38,7 @@ async def run(config):
         usage = None
 
         async def _process_response(self, response):
+            self.response_id = response.id
             self.finish = response.choices[0].finish_reason
             if response.usage is not None:
                 self.usage = {k: getattr(response.usage, k, None)
@@ -62,7 +63,7 @@ async def run(config):
                 try:
                     result = await connector.get_response(prompt)
                     answer = result.response.strip()
-                    row.update(status="ok", finish_reason=connector.finish)
+                    row.update(status="ok", finish_reason=connector.finish, _request_id=connector.response_id)
                     if scorer == "choice":
                         row["verdict"] = choice_verdict(answer, case["target"], connector.finish)
                     else:

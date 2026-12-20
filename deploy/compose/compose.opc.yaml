@@ -18,12 +18,14 @@ services:
     command: [serve]
     environment:
       HOME: /home/ollama
+      OLLAMA_MODELS: /models
       OLLAMA_MAX_LOADED_MODELS: "${OLLAMA_MAX_LOADED_MODELS:-1}"
       OLLAMA_HOST: 0.0.0.0:11434
       OLLAMA_NO_CLOUD: "1"
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3.5:2b}
     volumes:
-      - ollama-data:/home/ollama
+      - ollama-home:/home/ollama
+      - ollama-models:/models
     healthcheck:
       test: ["CMD", "/usr/bin/ollama", "list"]
       interval: 10s
@@ -34,4 +36,7 @@ services:
     cpus: 4
 
 volumes:
-  ollama-data: {}
+  ollama-home: {}
+  ollama-models:
+    external: true
+    name: ${LLMOPS_MODEL_VOLUME:-sovereignai-ollama-models}

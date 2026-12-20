@@ -4,12 +4,21 @@ from pathlib import Path
 import subprocess
 import sys
 
-from reports import STACK, Store, annotate_cache, sql
+from reports import STACK, Store, annotate_cache, publish_scores, sql
 
 
 def main():
     profile, project, action, *args = sys.argv[1:]
     store = Store(profile, project)
+    if action == "eval" and args[:1] == ["lens"]:
+        from lens.publish import publish
+        if len(args) != 2:
+            sys.exit("Usage: eval lens RUN_ID")
+        history = store.history(args[1])
+        if not history:
+            sys.exit("Run not found in this project.")
+        print(json.dumps(publish(store, history[0]), indent=2))
+        return 0
     if action == "eval" and args and args[0] in ("history", "show"):
         if (args[0] == "history" and len(args) != 1) or (args[0] == "show" and len(args) != 2):
             sys.exit("Usage: eval history | eval show RUN_ID")
@@ -23,6 +32,11 @@ def main():
         action = "benchmark" if args.pop(0) == "performance" else "eval"
     if action == "eval" and args[:1] == ["run"]:
         args[0] = "--dataset"
+    publish_lens = "--lens" in args
+    if publish_lens:
+        if action != "eval" or not ("--dataset" in args or "--prompt-injection" in args):
+            sys.exit("--lens requires eval run DATASET")
+        args.remove("--lens")
     perf = action == "benchmark"
     if perf:
         cmd = [str(STACK), profile, "exec", "-T", "litellm",
@@ -61,6 +75,16 @@ def main():
         print(json.dumps(report, indent=2))
     else:
         print(json.dumps({**(rows[0] if rows else {}), **info}, indent=2))
+    if not perf and "--request-logs" in args:
+        try:
+            count = publish_scores(profile, report)
+            print(f"Published {count} Moonshot scores to LiteLLM Request Logs.", file=sys.stderr)
+        except (subprocess.CalledProcessError, RuntimeError, ValueError):
+            sys.exit("Report saved but Request Logs publication failed. Check log IDs and database access.")
+    if publish_lens and report["status"] == "ok":
+        from lens.publish import publish
+        link = publish(store, report)
+        print("Lens: " + link["url"], file=sys.stderr)
     return int(report["status"] != "ok")
 
 
@@ -69,5 +93,7 @@ if __name__ == "__main__":
         sys.exit(main())
     except subprocess.CalledProcessError:
         sys.exit("Evaluation history unavailable. Check PostgreSQL and any local report path printed above.")
-    except (ValueError, OSError) as exc:
+    except RuntimeError as exc:
+        sys.exit(str(exc))
+    except (ValueError, OSError, KeyError) as exc:
         sys.exit(f"Evaluation failed ({type(exc).__name__}). Check run ID, report directory and service output.")

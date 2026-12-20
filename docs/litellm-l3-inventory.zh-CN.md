@@ -76,11 +76,4 @@
 
 管理员能列出全部四个工具。两组分别在 Key 和 Team 的 `object_permission.mcp_servers` 中指定两个服务器 ID，并在 `mcp_tool_permissions` 中按服务器 ID 列出允许的原始工具名。直接调用未授权工具均被拒绝。原生 MCP 的 HTTP 200 仍可能带有工具错误，调用方必须检查结果。时钟服务执行日志只出现 utc_time。未检查远程服务日志。此次不涉及模型推理、L5 审批或全路径隔离验收。
 
-本机测试环境已注册上述两个服务，管理页为 http://127.0.0.1:14001/ui/ 。本机独立环境文件已忽略，测试 Key 有效期 15 或 30 分钟。以下命令针对已有测试数据库，新环境须另行初始化并注册服务。
-
-```sh
-export LLMOPS_PROJECT_NAME=sai-mcp-check
-export LLMOPS_ENV_FILE="$PWD/deploy/compose/.env.mcp-check"
-./llmops/stack.sh opc -f "$PWD/deploy/compose/compose.mcp-check.yaml" ps
-./llmops/stack.sh opc -f "$PWD/deploy/compose/compose.mcp-check.yaml" stop
-```
+以上记录来自历史独立测试环境。当前请使用[统一 OPC 的 MCP 验收流程](../apps/mcp-check/README.md)，无需另起测试项目。

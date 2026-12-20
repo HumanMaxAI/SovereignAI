@@ -2,11 +2,29 @@
 
 [English](README.md) | 简体中文
 
+## What · 什么是主权 AI？
+
+主权 AI 意味着你有能力决定数据在哪里处理、使用哪个模型、谁可以访问，并能在需要时更换模型或运行环境。
+
+**从国家到企业，从一人公司到个人，每个层面都需要这种自主权，也都可以从自己能掌控的设备和任务做起。** SovereignAI 是一套开源工具，帮助你在自己的设备上运行、管理和评测 AI 模型。
+
+## Why · 为什么需要主权 AI？
+
+个人用 AI 整理私人笔记时，需要决定哪些内容可以离开电脑。一人公司用 AI 处理客户资料时，需要考虑外部服务中断后能否继续工作。企业让多个团队共用模型时，还需要知道谁有权调用、用了多少，以及换一个模型能否满足业务要求。
+
+这些选择越早掌握在自己手中，日后调整工作方式就越容易。
+
+## How · 如何迈出第一步？
+
+1. **在本地跑通一个任务。** 个人和小团队可以从 [OPC 单机版](#opc-快速开始)开始，按设备内存选择模型。下载好镜像和模型后，断开外网，试着用本地模型整理一份笔记。
+2. **管理访问和用量。** 通过 LiteLLM 统一接入模型，为不同应用或团队分配独立密钥，设置调用限额并查看用量记录。
+3. **验证能否更换模型。** 用同一组任务比较不同模型的回答质量，再结合[本地性能测试](docs/llmops-benchmark.md)和[评测报告](evaluation/README.md)，判断哪个模型适合你的设备和工作。
+
+## 项目进展
+
 [当前部署与规划架构图](docs/architecture.md#current-compose-deployment) · [Moonshot 测试集目录](evaluation/moonshot/README.md#dataset-catalog)
 
-SovereignAI 是面向企业和一人公司（OPC）的开源 AI 技术栈。你可以在自己的设备上运行模型，通过 LiteLLM 统一管理模型访问、密钥和用量。
-
-**当前进度**　已实现第 1、2 层的 Docker Compose 部署。OPC 版已在本地 CPU 环境完成四个模型的离线推理测试。企业版已提供 vLLM 配置，仍需在 NVIDIA GPU 主机上实测。第 3 至 6 层和 Kubernetes 部署目前处于设计阶段。
+已实现第 1、2 层的 Docker Compose 部署。OPC 版已在本地 CPU 环境完成四个模型的离线推理测试。企业版已提供 vLLM 配置，仍需在 NVIDIA GPU 主机上实测。第 3 至 6 层和 Kubernetes 部署目前处于设计阶段。
 
 ## 选择部署方式
 
@@ -20,6 +38,20 @@ SovereignAI 是面向企业和一人公司（OPC）的开源 AI 技术栈。你�
 两种部署均使用 LiteLLM、PostgreSQL 和 Redis。Redis 通过独立内部网络连接网关，共享限流计数和协调状态，OPC 默认开启响应缓存，企业版默认关闭。详见[本地性能测试与缓存配置](docs/llmops-benchmark.md)。默认只有网关监听宿主机的 `127.0.0.1:4000`。推理服务和数据库分别接入独立的内部网络，不向宿主机发布端口。数据库保存虚拟密钥、用户、团队和用量记录。独立的一次性容器负责初始化数据库角色和迁移表结构。
 
 **已有 PostgreSQL 18 数据的用户**请先按[升级指南](docs/postgresql-19.md)备份并迁移至 PostgreSQL 19，保留原数据卷和密钥。新安装可直接按下面的步骤初始化。
+
+## OPC 启动菜单
+
+在仓库根目录执行 `./llmops/stack.sh` 或 `./llmops/stack.sh opc`。回车默认最简版，输入 `q` 退出。
+
+| 选择 | 模式 | 启动内容 | 直接启动 |
+| --- | --- | --- | --- |
+| 1 | 最简版 | LiteLLM、Ollama、PostgreSQL、Redis，支持多模型路由 | `./llmops/stack.sh opc minimal` |
+| 2 | 标准版 | 最简版加 MCP 和测试 Agent | `./llmops/stack.sh opc standard` |
+| 3 | 高级版 | 标准版加 Langfuse | `./llmops/stack.sh opc advanced` |
+
+三种模式共用当前 OPC 项目。若已设置 `LLMOPS_NETWORK_CIDR`，请沿用同一网段。首次启动会初始化缺失的配置文件。模型按本机缓存复用，缺少主模型时可在启动后运行 `./llmops/stack.sh opc minimal pull-chat`。三种模式均使用同一模型目录，模型文件需要另行准备。
+
+从高级版切回标准版只停止 Langfuse 及其依赖。切回最简版还会停止 MCP 工具容器和测试 Agent，保留数据卷、密钥及数据库注册记录。原 `opc unified` 等同于 `opc advanced`。标准版和高级版的天气和 Context7 工具需要联网，Lens 仍单独启用。
 
 ## OPC 快速开始
 
