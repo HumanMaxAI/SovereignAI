@@ -28,7 +28,7 @@ Agent to Minimal. Advanced also includes Langfuse.
 
 [Architecture diagrams](docs/architecture.md#current-compose-deployment) · [Moonshot dataset catalog](evaluation/moonshot/README.md#dataset-catalog)
 
-LLMOps Compose files are implemented for Ollama + LiteLLM and vLLM + LiteLLM. The OPC CPU profile passed live inference checks, including restart without inference provisioning egress. The vLLM profile still needs NVIDIA target-hardware validation. Layers 3–6 and Kubernetes deployment remain design scaffolds.
+LLMOps Compose files are implemented for Ollama + LiteLLM and vLLM + LiteLLM. The OPC CPU profile passed live inference checks, including restart without inference provisioning egress. The vLLM profile still needs NVIDIA target-hardware validation. The [MCP test agent](apps/mcp-check/README.md) exercises identity, tool permissions and tracing through LiteLLM. Full orchestration, runtime trust enforcement and Kubernetes deployment remain planned. See [Lens evaluation export](evaluation/lens/README.md) for optional local evaluation tracking.
 
 **Existing PostgreSQL 18 installations** must [migrate to PostgreSQL 19](docs/postgresql-19.md) before startup.
 

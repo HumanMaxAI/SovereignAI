@@ -24,7 +24,7 @@
 
 [当前部署与规划架构图](docs/architecture.md#current-compose-deployment) · [Moonshot 测试集目录](evaluation/moonshot/README.md#dataset-catalog)
 
-已实现第 1、2 层的 Docker Compose 部署。OPC 版已在本地 CPU 环境完成四个模型的离线推理测试。企业版已提供 vLLM 配置，仍需在 NVIDIA GPU 主机上实测。第 3 至 6 层和 Kubernetes 部署目前处于设计阶段。
+已实现第 1、2 层的 Docker Compose 部署。OPC 版已在本地 CPU 环境完成四个模型的离线推理测试。企业版已提供 vLLM 配置，仍需在 NVIDIA GPU 主机上实测。[MCP 测试 Agent](apps/mcp-check/README.md) 已支持通过 LiteLLM 验证身份、工具权限和调用追踪。完整的编排、运行时信任验证和 Kubernetes 部署仍在规划中。评测结果可选用 [Lens 本地导入](evaluation/lens/README.md)。
 
 ## 选择部署方式
 

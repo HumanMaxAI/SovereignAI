@@ -1,19 +1,20 @@
 # Sovereign MCP check
 
-## 推荐使用统一 OPC
+## 用 OPC 标准版验证 Agent
 
 在仓库根目录执行，沿用当前 OPC 的项目、环境文件和网络设置。若此前在同一个终端导出了旧项目的变量，先执行 `unset LLMOPS_PROJECT_NAME LLMOPS_ENV_FILE` 切回默认 OPC。
 
 ```sh
-./llmops/stack.sh opc unified
-./llmops/stack.sh opc unified ps
-./llmops/stack.sh opc unified mcp-smoke
-./llmops/stack.sh opc unified langfuse-smoke
+./llmops/stack.sh opc standard
+./llmops/stack.sh opc standard ps
+./llmops/stack.sh opc standard mcp-smoke
 ```
 
-`unified` 同时启用 `LLMOPS_MCP=1`、`LLMOPS_AGENT=1` 和 `LLMOPS_LANGFUSE=1`，不带子命令等价于 `up -d --wait`。也可分别导出开关后用 `opc up -d --wait`。Agent 自动启用 MCP。后续管理请保留相同开关或使用 `opc unified down`。如原有部署使用了 `LLMOPS_NETWORK_CIDR`，请继续导出同一个网段。
+若已运行高级版，请把上述命令中的 `standard` 换成 `advanced`，以免切换到标准版时停止 Langfuse。高级版可另运行 `./llmops/stack.sh opc advanced langfuse-smoke`。
 
-启动先等待网关、Clock 和 Weather 就绪，再注册两个本地服务与远程 Context7。发现同名地址冲突时中止。测试 Agent 凭据保存到 `deploy/compose/.env.mcp-agent.<项目名>`。重新启动会复用有效密钥，收到 HTTP 401 后换发 24 小时密钥。旧项目的数据库和密钥不迁移。模型沿用现有缓存，不自动下载。
+`unified` 是高级版的别名，同时启用 `LLMOPS_MCP=1`、`LLMOPS_AGENT=1` 和 `LLMOPS_LANGFUSE=1`，不带子命令等价于 `up -d --wait`。也可分别导出开关后用 `opc up -d --wait`。Agent 自动启用 MCP。后续管理请保留相同开关或使用 `opc unified down`。如原有部署使用了 `LLMOPS_NETWORK_CIDR`，请继续导出同一个网段。
+
+启动先等待网关、Clock 和 Weather 就绪，再注册两个本地服务与远程 Context7。发现同名地址冲突时中止。测试 Agent 凭据保存到 `deploy/compose/.env.mcp-agent.<项目名>`。重新启动会复用有效密钥，收到 HTTP 401 后换发 24 小时密钥。旧项目的数据库和密钥不迁移。模型准备和缓存规则见[部署指南](../../deploy/compose/README.md)。
 
 MCP 测试通过网关调用 Agent，访问天气与 Context7 服务。它不调用模型。Langfuse 测试另发一次模型请求，验证推理观测。两者共用网关，目前没有把每次工具调用导出为独立 Langfuse span。
 
