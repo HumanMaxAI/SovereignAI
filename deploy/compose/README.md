@@ -1,6 +1,6 @@
 # LLMOps with Docker Compose
 
-Each project runs LiteLLM, PostgreSQL, Redis and one or more inference containers. Two one-shot jobs, `postgres-init` and `litellm-migrate`, prepare the application role and schema before the gateway starts. Choose exactly one backend overlay: OPC uses Ollama; enterprise uses vLLM. Both include PostgreSQL. Use the model ID returned by `GET /v1/models` in OpenAI-compatible requests.
+Each project runs LiteLLM, PostgreSQL, Redis and one or more inference containers. Two one-shot jobs, `postgres-init` and `litellm-migrate`, prepare the application role and schema before the gateway starts. OPC uses Ollama. The enterprise override replaces Ollama with vLLM. Use the model ID returned by `GET /v1/models` in OpenAI-compatible requests.
 
 ## OPC startup menu
 
@@ -15,15 +15,15 @@ model storage. Models must be provisioned separately.
 
 ## Compose files
 
-Use `llmops/stack.sh` to select the files for one project.
+All three OPC presets use [compose.yaml](compose.yaml). Minimal runs the base services.
+The `standard` and `advanced` profiles add services to that base. Use `llmops/stack.sh`
+to select a preset so the gateway receives the matching routes, networks, credentials
+and callbacks. The launcher ignores inherited `COMPOSE_PROFILES` values.
 
 | File | Purpose |
 | --- | --- |
-| compose.yaml | Shared gateway, storage, migrations and evaluation |
-| compose.opc.yaml | Ollama backend |
+| compose.yaml | All OPC presets, shared gateway, storage, migrations and evaluation |
 | compose.enterprise.yaml | vLLM backend |
-| compose.mcp-check.yaml | Optional MCP tools and test Agent |
-| compose.langfuse.yaml | Optional local observability |
 | compose.lens.yaml | Optional connection to an existing Lens stack |
 
 The catalogue renderer adds the temporary provisioning network only when
@@ -31,7 +31,7 @@ requested. No separate Compose project is needed for model downloads.
 
 ## Requirements
 
-- Docker Engine/Desktop with a running daemon and Compose 2.24 or newer.
+- Docker Engine/Desktop with a running daemon and Compose 2.24 or newer for OPC, 2.24.4 or newer for the enterprise `!override` tag.
 - Access to `dhi.io`; authenticate with `docker login dhi.io`.
 - POSIX shell and OpenSSL for configuration initialization. Host Python 3.12+ renders the catalogue with the standard library; the runtime probe uses container Python.
 - OPC: enough RAM for the selected model. The sample limits inference to 5500 MiB and the gateway to 2 GiB. This profile uses CPU inference, including on Apple Silicon through Linux containers; it does not accelerate inference on the Mac GPU.
@@ -294,7 +294,7 @@ Langfuse API for the corresponding generation, model and token count. The
 callback sends timing, status, opaque IDs, model name and token counts only.
 Errors omit exception details. Delivery is best effort without retry or durable
 buffering. Repeated provider response IDs share a trace. The callback uses OTLP/HTTP JSON and verifies results via Observations v2.
-Run `docker login dhi.io` before the first pull. The overlay uses
+Run `docker login dhi.io` before the first pull. The Langfuse profile uses
 the same locked Redis and PostgreSQL images as the gateway, with dedicated
 storage. The PostgreSQL 19 volume is separate from previous PostgreSQL 18
 data. Migrate existing data via dump/restore before switching if needed.

@@ -5,7 +5,8 @@ services:
       INFERENCE_MODEL: openai/${VLLM_MODEL:-Qwen/Qwen3.5-9B}
       INFERENCE_API_BASE: http://inference:8000/v1
       INFERENCE_API_KEY: ${VLLM_API_KEY:?Run llmops/stack.sh init}
-  inference:
+  inference: !override
+    networks: [inference]
     command:
       - ${VLLM_MODEL:-Qwen/Qwen3.5-9B}
       - --revision

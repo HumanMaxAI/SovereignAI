@@ -34,6 +34,7 @@ MENU
         esac
     done
 fi
+LF_SECRETS="DB REDIS CLICKHOUSE S3 AUTH SALT ENCRYPTION PASSWORD PUBLIC SECRET"
 MODE=$1
 shift
 case "$MODE" in
@@ -49,7 +50,7 @@ case "$MODE" in
         umask 077
         (
             set -C
-            for name in DB REDIS CLICKHOUSE S3 AUTH SALT ENCRYPTION PASSWORD PUBLIC SECRET; do
+            for name in $LF_SECRETS; do
                 value=$(openssl rand -hex 32)
                 printf 'LF_%s=%s\n' "$name" "$value"
             done > "$ENV_FILE.langfuse"
@@ -146,6 +147,16 @@ case "${LLMOPS_MCP:-0}:${LLMOPS_AGENT:-0}" in
         ;;
     *) echo "LLMOPS_MCP and LLMOPS_AGENT must be 0 or 1." >&2; exit 2 ;;
 esac
+# Compose 2.x expands required variables even for inactive profiles.
+# Validate generated credentials here without sourcing the file or logging values.
+if [ "${LLMOPS_LANGFUSE:-0}" = 1 ]; then
+    for name in $LF_SECRETS; do
+        if ! grep -Eq "^LF_${name}=[^[:space:]#]+" "$ENV_FILE.langfuse"; then
+            echo "Missing LF_$name in $ENV_FILE.langfuse. Check the Langfuse credentials." >&2
+            exit 1
+        fi
+    done
+fi
 ONLINE=${LLMOPS_ONLINE:-0}
 case "$ONLINE" in
     0|1) ;;
@@ -160,18 +171,27 @@ compose() {
     if [ -s "$MODEL_OVERLAY" ]; then
         set -- -f "$MODEL_OVERLAY" "$@"
     fi
+    # Inherited profiles must not enable services without their gateway settings.
+    export COMPOSE_PROFILES=""
+    case "$PRESET" in
+        standard) set -- --profile standard "$@" ;;
+        advanced|unified) set -- --profile advanced "$@" ;;
+        custom)
+            if [ "${LLMOPS_MCP:-0}" = 1 ]; then set -- --profile mcp "$@"; fi
+            if [ "${LLMOPS_AGENT:-0}" = 1 ]; then set -- --profile agent "$@"; fi
+            if [ "${LLMOPS_LANGFUSE:-0}" = 1 ]; then set -- --profile langfuse "$@"; fi
+            ;;
+    esac
+    set -- -f "$OVERLAY" "$@"
+    if [ "$MODE" = enterprise ]; then set -- -f "$DEPLOY/compose.enterprise.yaml" "$@"; fi
     case "${LLMOPS_LANGFUSE:-0}" in
-        1) set -- --env-file "$ENV_FILE.langfuse" -f "$DEPLOY/compose.langfuse.yaml" "$@" ;;
+        1) set -- --env-file "$ENV_FILE.langfuse" "$@" ;;
         0) ;;
         *) echo "LLMOPS_LANGFUSE must be 0 or 1" >&2; exit 2 ;;
     esac
-    if [ "${LLMOPS_MCP:-0}" = 1 ]; then
-        set -- -f "$DEPLOY/compose.mcp-check.yaml" "$@"
-        if [ "${LLMOPS_AGENT:-0}" = 1 ]; then set -- --profile agent "$@"; fi
-    fi
     docker compose --project-name "$PROJECT" \
         --env-file "$DEPLOY/images.lock.env" --env-file "$ENV_FILE" \
-        -f "$DEPLOY/compose.yaml" -f "$OVERLAY" -f "$DEPLOY/compose.$MODE.yaml" "$@"
+        -f "$DEPLOY/compose.yaml" "$@"
 }
 manage_mcp() {
     endpoint=$(compose port litellm 4000)

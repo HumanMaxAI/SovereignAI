@@ -51,11 +51,15 @@
 
 三种模式共用当前 OPC 项目。若已设置 `LLMOPS_NETWORK_CIDR`，请沿用同一网段。首次启动会初始化缺失的配置文件。模型按本机缓存复用，缺少主模型时可在启动后运行 `./llmops/stack.sh opc minimal pull-chat`。三种模式均使用同一模型目录，模型文件需要另行准备。
 
+三档服务统一定义在 [compose.yaml](deploy/compose/compose.yaml)，通过启动脚本选择对应的服务和网关配置。
+
+首次启动时，脚本会在 `deploy/compose/` 创建本地 `.env`。标准版和高级版按项目生成 `.env.mcp-agent.<项目名>`，三档中仅高级版加载 `.env.langfuse`。可选的 Lens 单独使用 `.env.lens`。请妥善保管这些文件，随数据库备份。
+
 从高级版切回标准版只停止 Langfuse 及其依赖。切回最简版还会停止 MCP 工具容器和测试 Agent，保留数据卷、密钥及数据库注册记录。原 `opc unified` 等同于 `opc advanced`。标准版和高级版的天气和 Context7 工具需要联网，Lens 仍单独启用。
 
 ## OPC 快速开始
 
-准备 Docker Engine 或 Docker Desktop、Docker Compose 2.24 及以上版本、POSIX Shell、OpenSSL 和 Python 3.12 及以上版本。宿主机上的 Python 用于生成部署配置和执行运维命令，推理、网关和数据库均在容器中运行。
+准备 Docker Engine 或 Docker Desktop、Docker Compose 2.24 及以上版本（企业版需 2.24.4 及以上）、POSIX Shell、OpenSSL 和 Python 3.12 及以上版本。宿主机上的 Python 用于生成部署配置和执行运维命令，推理、网关和数据库均在容器中运行。
 
 默认模型权重共约 9 GB，另需预留容器镜像和数据卷空间。Ollama 的内存上限为 5500 MiB，默认一次加载一个模型。切换模型时需要等待加载，整机还需为 LiteLLM、PostgreSQL、Redis 和操作系统预留内存。
 

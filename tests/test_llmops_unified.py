@@ -53,6 +53,21 @@ class Unified(unittest.TestCase):
             self.assertEqual(minimal["name"], conf["name"])
             self.assertEqual(minimal["volumes"]["ollama-models"], conf["volumes"]["ollama-models"])
 
+    def test_optional_profiles_do_not_leak(self):
+        secrets = self.path / ".env.langfuse"
+        secrets.unlink()
+        for preset in ("minimal", "standard"):
+            config = self.config(preset, COMPOSE_PROFILES="advanced")
+            self.assertNotIn("langfuse", config["services"])
+            gateway = config["services"]["litellm"]
+            self.assertNotIn("LANGFUSE_SECRET_KEY", gateway["environment"])
+            self.assertNotIn("lf-link", gateway["networks"])
+            self.assertEqual("tools" in gateway["networks"], preset == "standard")
+        self.assertFalse(secrets.exists())
+        secrets.write_text("LF_PUBLIC=test\nLF_SECRET=test\n")
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.config("advanced")
+
     def test_menu_and_downgrade(self):
         docker = self.path / "docker"
         docker.write_text("""#!/bin/sh
