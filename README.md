@@ -2,6 +2,8 @@
 
 English | [简体中文](README.zh-CN.md)
 
+[Model deployment index](docs/model-resources.md) · [Parameters, file sizes and memory estimates (CSV)](docs/model-resources.csv)
+
 ## What is sovereign AI?
 
 Sovereign AI means you can decide where your data is processed, which models you use, and who has access. It also means you can change models or move workloads when your needs change.
