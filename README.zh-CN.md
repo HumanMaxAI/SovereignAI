@@ -53,6 +53,8 @@
 
 三档服务统一定义在 [compose.yaml](deploy/compose/compose.yaml)，通过启动脚本选择对应的服务和网关配置。
 
+首次启动时，脚本会在 `deploy/compose/` 创建本地 `.env`。标准版和高级版按项目生成 `.env.mcp-agent.<项目名>`，三档中仅高级版加载 `.env.langfuse`。可选的 Lens 单独使用 `.env.lens`。请妥善保管这些文件，随数据库备份。
+
 从高级版切回标准版只停止 Langfuse 及其依赖。切回最简版还会停止 MCP 工具容器和测试 Agent，保留数据卷、密钥及数据库注册记录。原 `opc unified` 等同于 `opc advanced`。标准版和高级版的天气和 Context7 工具需要联网，Lens 仍单独启用。
 
 ## OPC 快速开始

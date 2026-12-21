@@ -17,8 +17,15 @@ Making these choices early gives you more room to adapt as your needs change.
 ## How can you get started?
 
 Run `./llmops/stack.sh` for the [OPC startup menu](deploy/compose/README.md#opc-startup-menu).
-All presets share the same multi-model gateway. Standard adds MCP and the test
-Agent to Minimal. Advanced also includes Langfuse.
+All three presets use [one Compose file](deploy/compose/compose.yaml) and share the same multi-model gateway.
+
+| Preset | Services | Start |
+| --- | --- | --- |
+| Minimal | Ollama, LiteLLM, PostgreSQL and Redis | `./llmops/stack.sh opc minimal` |
+| Standard | Minimal plus MCP and the [test agent](apps/mcp-check/README.md) | `./llmops/stack.sh opc standard` |
+| Advanced | Standard plus Langfuse | `./llmops/stack.sh opc advanced` |
+
+The launcher creates the local `deploy/compose/.env` on first startup. Standard and Advanced provision a project-specific agent key. Only Advanced loads `.env.langfuse` among the presets. Lens uses a separate optional `.env.lens`. Keep these files private and back them up with the database. The enterprise vLLM override requires Docker Compose 2.24.4 or later.
 
 1. **Run one task locally.** Individuals and small teams can start with the [OPC deployment](deploy/compose/README.md) and choose a model that fits their available memory. Once the images and model weights are downloaded, disconnect from the internet and try summarizing a note locally.
 2. **Manage access and usage.** Connect models through LiteLLM, issue separate keys for applications or teams, set rate limits, and review usage records.

@@ -2,7 +2,7 @@
 # minimal  = unprofiled services
 # standard = minimal + clock, weather and mcp-agent
 # advanced = standard + Langfuse and its backing services
-# Compose interpolates inactive profiles too. Require LF secrets only when enabled.
+# Compose interpolates inactive profiles too. stack.sh validates LF secrets before enabling Langfuse.
 x-litellm-database-environment: &litellm-database-environment
   DATABASE_URL: postgresql://litellm:${LITELLM_DB_PASSWORD:?Run llmops/stack.sh init}@postgres:5432/litellm
   LITELLM_SALT_KEY: ${LITELLM_SALT_KEY:?Run llmops/stack.sh init}
@@ -36,25 +36,25 @@ x-lf-app: &lf-app
     lf-clickhouse: {condition: service_healthy}
     lf-minio: {condition: service_healthy}
   environment: &lf-env
-    DATABASE_URL: postgresql://langfuse:${LLMOPS_LF_ACTIVE:+${LF_DB:?Missing LF_DB}}@lf-db:5432/langfuse
+    DATABASE_URL: postgresql://langfuse:${LF_DB:-}@lf-db:5432/langfuse
     NEXTAUTH_URL: http://localhost:${LF_PORT:-3000}
-    SALT: ${LLMOPS_LF_ACTIVE:+${LF_SALT:?Missing LF_SALT}}
-    ENCRYPTION_KEY: ${LLMOPS_LF_ACTIVE:+${LF_ENCRYPTION:?Missing LF_ENCRYPTION}}
+    SALT: ${LF_SALT:-}
+    ENCRYPTION_KEY: ${LF_ENCRYPTION:-}
     TELEMETRY_ENABLED: "false"
     CLICKHOUSE_MIGRATION_URL: clickhouse://lf-clickhouse:9000
     CLICKHOUSE_URL: http://lf-clickhouse:8123
     CLICKHOUSE_USER: default
-    CLICKHOUSE_PASSWORD: ${LLMOPS_LF_ACTIVE:+${LF_CLICKHOUSE:?Missing LF_CLICKHOUSE}}
+    CLICKHOUSE_PASSWORD: ${LF_CLICKHOUSE:-}
     CLICKHOUSE_CLUSTER_ENABLED: "false"
     REDIS_HOST: lf-redis
     REDIS_PORT: "6379"
-    REDIS_AUTH: ${LLMOPS_LF_ACTIVE:+${LF_REDIS:?Missing LF_REDIS}}
+    REDIS_AUTH: ${LF_REDIS:-}
     LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
     LANGFUSE_S3_EVENT_UPLOAD_REGION: us-east-1
     LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://lf-minio:9000
     LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
     LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: langfuse
-    LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: ${LLMOPS_LF_ACTIVE:+${LF_S3:?Missing LF_S3}}
+    LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: ${LF_S3:-}
 
 services:
   litellm:
@@ -305,17 +305,17 @@ services:
     ports: ["127.0.0.1:${LF_PORT:-3000}:3000"]
     environment:
       <<: *lf-env
-      NEXTAUTH_SECRET: ${LLMOPS_LF_ACTIVE:+${LF_AUTH:?Missing LF_AUTH}}
+      NEXTAUTH_SECRET: ${LF_AUTH:-}
       AUTH_DISABLE_SIGNUP: "true"
       LANGFUSE_INIT_ORG_ID: sovereignai
       LANGFUSE_INIT_ORG_NAME: SovereignAI
       LANGFUSE_INIT_PROJECT_ID: gateway
       LANGFUSE_INIT_PROJECT_NAME: Gateway
-      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: pk-lf-${LLMOPS_LF_ACTIVE:+${LF_PUBLIC:?Missing LF_PUBLIC}}
-      LANGFUSE_INIT_PROJECT_SECRET_KEY: sk-lf-${LLMOPS_LF_ACTIVE:+${LF_SECRET:?Missing LF_SECRET}}
+      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: pk-lf-${LF_PUBLIC:-}
+      LANGFUSE_INIT_PROJECT_SECRET_KEY: sk-lf-${LF_SECRET:-}
       LANGFUSE_INIT_USER_EMAIL: admin@example.org
       LANGFUSE_INIT_USER_NAME: Admin
-      LANGFUSE_INIT_USER_PASSWORD: ${LLMOPS_LF_ACTIVE:+${LF_PASSWORD:?Missing LF_PASSWORD}}
+      LANGFUSE_INIT_USER_PASSWORD: ${LF_PASSWORD:-}
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/public/health').then(r=>process.exit(r.ok?0:1))"]
       interval: 10s
@@ -330,7 +330,7 @@ services:
     image: ${POSTGRES_IMAGE:?Load images.lock.env}
     environment:
       POSTGRES_USER: langfuse
-      POSTGRES_PASSWORD: ${LLMOPS_LF_ACTIVE:+${LF_DB:?Missing LF_DB}}
+      POSTGRES_PASSWORD: ${LF_DB:-}
     volumes: [lf-v4-pg19:/var/lib/postgresql]
     healthcheck:
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "langfuse"]
@@ -341,8 +341,8 @@ services:
     <<: *lf-runtime
     image: ${REDIS_IMAGE:?Load images.lock.env}
     environment:
-      REDISCLI_AUTH: ${LLMOPS_LF_ACTIVE:+${LF_REDIS:?Missing LF_REDIS}}
-    command: ["redis-server", "--requirepass", "${LLMOPS_LF_ACTIVE:+${LF_REDIS:?Missing LF_REDIS}}", "--appendonly", "yes"]
+      REDISCLI_AUTH: ${LF_REDIS:-}
+    command: ["redis-server", "--requirepass", "${LF_REDIS:-}", "--appendonly", "yes"]
     volumes: [lf-v4-redis:/data]
     healthcheck:
       test: ["CMD", "redis-cli", "-e", "ping"]
@@ -352,7 +352,7 @@ services:
     <<: *lf-runtime
     image: ${CLICKHOUSE_IMAGE:?Load images.lock.env}
     environment:
-      CLICKHOUSE_PASSWORD: ${LLMOPS_LF_ACTIVE:+${LF_CLICKHOUSE:?Missing LF_CLICKHOUSE}}
+      CLICKHOUSE_PASSWORD: ${LF_CLICKHOUSE:-}
     volumes: [lf-v4-clickhouse:/var/lib/clickhouse]
     healthcheck:
       test: ["CMD", "clickhouse-client", "--query", "SELECT 1"]
@@ -366,7 +366,7 @@ services:
     image: cgr.dev/chainguard/minio:latest
     environment:
       MINIO_ROOT_USER: langfuse
-      MINIO_ROOT_PASSWORD: ${LLMOPS_LF_ACTIVE:+${LF_S3:?Missing LF_S3}}
+      MINIO_ROOT_PASSWORD: ${LF_S3:-}
     entrypoint: ["/bin/sh", "-ec", "mkdir -p /data/langfuse && exec minio server /data"]
     volumes: [lf-v4-minio:/data]
     healthcheck:

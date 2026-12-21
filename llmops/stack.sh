@@ -34,6 +34,7 @@ MENU
         esac
     done
 fi
+LF_SECRETS="DB REDIS CLICKHOUSE S3 AUTH SALT ENCRYPTION PASSWORD PUBLIC SECRET"
 MODE=$1
 shift
 case "$MODE" in
@@ -49,7 +50,7 @@ case "$MODE" in
         umask 077
         (
             set -C
-            for name in DB REDIS CLICKHOUSE S3 AUTH SALT ENCRYPTION PASSWORD PUBLIC SECRET; do
+            for name in $LF_SECRETS; do
                 value=$(openssl rand -hex 32)
                 printf 'LF_%s=%s\n' "$name" "$value"
             done > "$ENV_FILE.langfuse"
@@ -146,6 +147,16 @@ case "${LLMOPS_MCP:-0}:${LLMOPS_AGENT:-0}" in
         ;;
     *) echo "LLMOPS_MCP and LLMOPS_AGENT must be 0 or 1." >&2; exit 2 ;;
 esac
+# Compose 2.x expands required variables even for inactive profiles.
+# Validate generated credentials here without sourcing the file or logging values.
+if [ "${LLMOPS_LANGFUSE:-0}" = 1 ]; then
+    for name in $LF_SECRETS; do
+        if ! grep -Eq "^LF_${name}=[^[:space:]#]+" "$ENV_FILE.langfuse"; then
+            echo "Missing LF_$name in $ENV_FILE.langfuse. Check the Langfuse credentials." >&2
+            exit 1
+        fi
+    done
+fi
 ONLINE=${LLMOPS_ONLINE:-0}
 case "$ONLINE" in
     0|1) ;;
@@ -174,8 +185,8 @@ compose() {
     set -- -f "$OVERLAY" "$@"
     if [ "$MODE" = enterprise ]; then set -- -f "$DEPLOY/compose.enterprise.yaml" "$@"; fi
     case "${LLMOPS_LANGFUSE:-0}" in
-        1) export LLMOPS_LF_ACTIVE=1; set -- --env-file "$ENV_FILE.langfuse" "$@" ;;
-        0) export LLMOPS_LF_ACTIVE="" ;;
+        1) set -- --env-file "$ENV_FILE.langfuse" "$@" ;;
+        0) ;;
         *) echo "LLMOPS_LANGFUSE must be 0 or 1" >&2; exit 2 ;;
     esac
     docker compose --project-name "$PROJECT" \
