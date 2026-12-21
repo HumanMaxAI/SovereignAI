@@ -79,7 +79,12 @@ def render(profile, catalogue, online):
     env["RESPONSE_CACHE_ENABLED"] = switch
     config = config.replace("RESPONSE_CACHE_ENABLED", switch)
     if os.getenv("LLMOPS_LANGFUSE") == "1":
+        env.update(LANGFUSE_PUBLIC_KEY="pk-lf-${LF_PUBLIC:?}", LANGFUSE_SECRET_KEY="sk-lf-${LF_SECRET:?}")
+        gateway["volumes"] = ["../../llmops/routing/litellm/lf_export.py:/etc/sovereignai/lf_export.py:ro"]
+        gateway["networks"] = ["lf-link"]
         config = config.replace('["cache_policy.handler"]', '["cache_policy.handler", "lf_export.handler"]')
+    if os.getenv("LLMOPS_MCP") == "1":
+        gateway.setdefault("networks", []).extend(["tools", "agents"])
     routes = []
     for name, entry in entries.items():
         kind = entry["type"]

@@ -160,18 +160,27 @@ compose() {
     if [ -s "$MODEL_OVERLAY" ]; then
         set -- -f "$MODEL_OVERLAY" "$@"
     fi
+    # Inherited profiles must not enable services without their gateway settings.
+    export COMPOSE_PROFILES=""
+    case "$PRESET" in
+        standard) set -- --profile standard "$@" ;;
+        advanced|unified) set -- --profile advanced "$@" ;;
+        custom)
+            if [ "${LLMOPS_MCP:-0}" = 1 ]; then set -- --profile mcp "$@"; fi
+            if [ "${LLMOPS_AGENT:-0}" = 1 ]; then set -- --profile agent "$@"; fi
+            if [ "${LLMOPS_LANGFUSE:-0}" = 1 ]; then set -- --profile langfuse "$@"; fi
+            ;;
+    esac
+    set -- -f "$OVERLAY" "$@"
+    if [ "$MODE" = enterprise ]; then set -- -f "$DEPLOY/compose.enterprise.yaml" "$@"; fi
     case "${LLMOPS_LANGFUSE:-0}" in
-        1) set -- --env-file "$ENV_FILE.langfuse" -f "$DEPLOY/compose.langfuse.yaml" "$@" ;;
-        0) ;;
+        1) export LLMOPS_LF_ACTIVE=1; set -- --env-file "$ENV_FILE.langfuse" "$@" ;;
+        0) export LLMOPS_LF_ACTIVE="" ;;
         *) echo "LLMOPS_LANGFUSE must be 0 or 1" >&2; exit 2 ;;
     esac
-    if [ "${LLMOPS_MCP:-0}" = 1 ]; then
-        set -- -f "$DEPLOY/compose.mcp-check.yaml" "$@"
-        if [ "${LLMOPS_AGENT:-0}" = 1 ]; then set -- --profile agent "$@"; fi
-    fi
     docker compose --project-name "$PROJECT" \
         --env-file "$DEPLOY/images.lock.env" --env-file "$ENV_FILE" \
-        -f "$DEPLOY/compose.yaml" -f "$OVERLAY" -f "$DEPLOY/compose.$MODE.yaml" "$@"
+        -f "$DEPLOY/compose.yaml" "$@"
 }
 manage_mcp() {
     endpoint=$(compose port litellm 4000)

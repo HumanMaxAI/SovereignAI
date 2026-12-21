@@ -1,6 +1,60 @@
+# OPC presets selected by llmops/stack.sh
+# minimal  = unprofiled services
+# standard = minimal + clock, weather and mcp-agent
+# advanced = standard + Langfuse and its backing services
+# Compose interpolates inactive profiles too. Require LF secrets only when enabled.
 x-litellm-database-environment: &litellm-database-environment
   DATABASE_URL: postgresql://litellm:${LITELLM_DB_PASSWORD:?Run llmops/stack.sh init}@postgres:5432/litellm
   LITELLM_SALT_KEY: ${LITELLM_SALT_KEY:?Run llmops/stack.sh init}
+
+x-mcp-runtime: &mcp-runtime
+  image: ${LITELLM_IMAGE:?Load images.lock.env}
+  user: "65532:65532"
+  cap_drop: [ALL]
+  read_only: true
+  tmpfs: [/tmp]
+  security_opt: ["no-new-privileges:true"]
+
+x-tool: &tool
+  profiles: [mcp, standard, advanced]
+  <<: *mcp-runtime
+  healthcheck:
+    test: ["CMD", "/opt/litellm/bin/python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8000), 3).close()"]
+    interval: 5s
+    retries: 12
+
+x-lf-runtime: &lf-runtime
+  profiles: [langfuse, advanced]
+  restart: unless-stopped
+  networks: [lf-data]
+
+x-lf-app: &lf-app
+  <<: *lf-runtime
+  depends_on:
+    lf-db: {condition: service_healthy}
+    lf-redis: {condition: service_healthy}
+    lf-clickhouse: {condition: service_healthy}
+    lf-minio: {condition: service_healthy}
+  environment: &lf-env
+    DATABASE_URL: postgresql://langfuse:${LLMOPS_LF_ACTIVE:+${LF_DB:?Missing LF_DB}}@lf-db:5432/langfuse
+    NEXTAUTH_URL: http://localhost:${LF_PORT:-3000}
+    SALT: ${LLMOPS_LF_ACTIVE:+${LF_SALT:?Missing LF_SALT}}
+    ENCRYPTION_KEY: ${LLMOPS_LF_ACTIVE:+${LF_ENCRYPTION:?Missing LF_ENCRYPTION}}
+    TELEMETRY_ENABLED: "false"
+    CLICKHOUSE_MIGRATION_URL: clickhouse://lf-clickhouse:9000
+    CLICKHOUSE_URL: http://lf-clickhouse:8123
+    CLICKHOUSE_USER: default
+    CLICKHOUSE_PASSWORD: ${LLMOPS_LF_ACTIVE:+${LF_CLICKHOUSE:?Missing LF_CLICKHOUSE}}
+    CLICKHOUSE_CLUSTER_ENABLED: "false"
+    REDIS_HOST: lf-redis
+    REDIS_PORT: "6379"
+    REDIS_AUTH: ${LLMOPS_LF_ACTIVE:+${LF_REDIS:?Missing LF_REDIS}}
+    LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
+    LANGFUSE_S3_EVENT_UPLOAD_REGION: us-east-1
+    LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://lf-minio:9000
+    LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
+    LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: langfuse
+    LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: ${LLMOPS_LF_ACTIVE:+${LF_S3:?Missing LF_S3}}
 
 services:
   litellm:
@@ -10,6 +64,10 @@ services:
     command: ["--config", "/etc/sovereignai/litellm.yaml", "--host", "0.0.0.0", "--port", "4000"]
     environment:
       <<: *litellm-database-environment
+      MODEL_NAME: ${OLLAMA_MODEL:-qwen3.5:2b}
+      INFERENCE_MODEL: ollama_chat/${OLLAMA_MODEL:-qwen3.5:2b}
+      INFERENCE_API_BASE: http://inference:11434
+      INFERENCE_API_KEY: unused-local-ollama
       CHAT_CACHE_TTL: ${CHAT_CACHE_TTL:-3600}
       EMBEDDING_CACHE_TTL: ${EMBEDDING_CACHE_TTL:-86400}
       REDIS_PASSWORD: ${REDIS_PASSWORD:?Run llmops/stack.sh init-db}
@@ -181,6 +239,140 @@ services:
   inference:
     networks:
       - inference
+    restart: unless-stopped
+    user: "65532:65532"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 1024
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+    image: ${OLLAMA_IMAGE:?Load images.lock.env}
+    command: [serve]
+    environment:
+      HOME: /home/ollama
+      OLLAMA_MODELS: /models
+      OLLAMA_MAX_LOADED_MODELS: "${OLLAMA_MAX_LOADED_MODELS:-1}"
+      OLLAMA_HOST: 0.0.0.0:11434
+      OLLAMA_NO_CLOUD: "1"
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3.5:2b}
+    volumes:
+      - ollama-home:/home/ollama
+      - ollama-models:/models
+    healthcheck:
+      test: ["CMD", "/usr/bin/ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    mem_limit: ${OLLAMA_MEMORY:-5500m}
+    cpus: 4
+
+  # Standard and Advanced
+  clock:
+    <<: *tool
+    entrypoint: ["/opt/litellm/bin/python", "-u", "/clock.py"]
+    volumes: ["../../tests/mcp_clock.py:/clock.py:ro"]
+    networks: [tools]
+  weather:
+    <<: *tool
+    entrypoint: ["/opt/litellm/bin/python", "-u", "/weather.py"]
+    volumes: ["../../tests/mcp_weather.py:/weather.py:ro"]
+    networks: [tools, weather-egress]
+    mem_limit: 256m
+    pids_limit: 64
+  mcp-agent:
+    <<: *mcp-runtime
+    profiles: [agent, standard, advanced]
+    entrypoint: ["/opt/litellm/bin/python", "-m", "uvicorn", "agent:app", "--app-dir", "/srv", "--host", "0.0.0.0", "--port", "8080"]
+    volumes: ["../../apps/mcp-check/agent.py:/srv/agent.py:ro", "../../apps/mcp-check/spec.py:/srv/spec.py:ro"]
+    env_file:
+      - path: ${LLMOPS_AGENT_FILE:-.env.mcp-agent.${LLMOPS_PROJECT_NAME:-sovereignai-opc}}
+        required: false
+    networks: [agents]
+    healthcheck:
+      test: ["CMD", "/opt/litellm/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/', timeout=3)"]
+      interval: 5s
+      retries: 12
+    mem_limit: 256m
+    pids_limit: 64
+
+  # Advanced
+  langfuse:
+    <<: *lf-app
+    image: ${LANGFUSE_IMAGE:?Load images.lock.env}
+    networks: [lf-link, lf-data, lf-ui]
+    ports: ["127.0.0.1:${LF_PORT:-3000}:3000"]
+    environment:
+      <<: *lf-env
+      NEXTAUTH_SECRET: ${LLMOPS_LF_ACTIVE:+${LF_AUTH:?Missing LF_AUTH}}
+      AUTH_DISABLE_SIGNUP: "true"
+      LANGFUSE_INIT_ORG_ID: sovereignai
+      LANGFUSE_INIT_ORG_NAME: SovereignAI
+      LANGFUSE_INIT_PROJECT_ID: gateway
+      LANGFUSE_INIT_PROJECT_NAME: Gateway
+      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: pk-lf-${LLMOPS_LF_ACTIVE:+${LF_PUBLIC:?Missing LF_PUBLIC}}
+      LANGFUSE_INIT_PROJECT_SECRET_KEY: sk-lf-${LLMOPS_LF_ACTIVE:+${LF_SECRET:?Missing LF_SECRET}}
+      LANGFUSE_INIT_USER_EMAIL: admin@example.org
+      LANGFUSE_INIT_USER_NAME: Admin
+      LANGFUSE_INIT_USER_PASSWORD: ${LLMOPS_LF_ACTIVE:+${LF_PASSWORD:?Missing LF_PASSWORD}}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/public/health').then(r=>process.exit(r.ok?0:1))"]
+      interval: 10s
+      retries: 30
+
+  lf-worker:
+    <<: *lf-app
+    image: ${LANGFUSE_WORKER_IMAGE:?Load images.lock.env}
+
+  lf-db:
+    <<: *lf-runtime
+    image: ${POSTGRES_IMAGE:?Load images.lock.env}
+    environment:
+      POSTGRES_USER: langfuse
+      POSTGRES_PASSWORD: ${LLMOPS_LF_ACTIVE:+${LF_DB:?Missing LF_DB}}
+    volumes: [lf-v4-pg19:/var/lib/postgresql]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "langfuse"]
+      interval: 5s
+      retries: 20
+
+  lf-redis:
+    <<: *lf-runtime
+    image: ${REDIS_IMAGE:?Load images.lock.env}
+    environment:
+      REDISCLI_AUTH: ${LLMOPS_LF_ACTIVE:+${LF_REDIS:?Missing LF_REDIS}}
+    command: ["redis-server", "--requirepass", "${LLMOPS_LF_ACTIVE:+${LF_REDIS:?Missing LF_REDIS}}", "--appendonly", "yes"]
+    volumes: [lf-v4-redis:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "-e", "ping"]
+      interval: 5s
+
+  lf-clickhouse:
+    <<: *lf-runtime
+    image: ${CLICKHOUSE_IMAGE:?Load images.lock.env}
+    environment:
+      CLICKHOUSE_PASSWORD: ${LLMOPS_LF_ACTIVE:+${LF_CLICKHOUSE:?Missing LF_CLICKHOUSE}}
+    volumes: [lf-v4-clickhouse:/var/lib/clickhouse]
+    healthcheck:
+      test: ["CMD", "clickhouse-client", "--query", "SELECT 1"]
+      interval: 5s
+      retries: 30
+
+  lf-minio:
+    <<: *lf-runtime
+    # DHI MinIO requires an ELS entitlement. Use upstream Langfuse’s selection.
+    pull_policy: always
+    image: cgr.dev/chainguard/minio:latest
+    environment:
+      MINIO_ROOT_USER: langfuse
+      MINIO_ROOT_PASSWORD: ${LLMOPS_LF_ACTIVE:+${LF_S3:?Missing LF_S3}}
+    entrypoint: ["/bin/sh", "-ec", "mkdir -p /data/langfuse && exec minio server /data"]
+    volumes: [lf-v4-minio:/data]
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      retries: 20
 
 networks:
   gateway: {}
@@ -193,8 +385,28 @@ networks:
   database:
     internal: true
 
+  agents:
+    internal: true
+  weather-egress: {}
+  tools:
+    internal: true
+
+  lf-link: {internal: true}
+  lf-data: {internal: true}
+  lf-ui: {}
+
 volumes:
   postgres19-data: {}
+
+  ollama-home: {}
+  ollama-models:
+    external: true
+    name: ${LLMOPS_MODEL_VOLUME:-sovereignai-ollama-models}
+
+  lf-v4-pg19: {}
+  lf-v4-redis: {}
+  lf-v4-clickhouse: {}
+  lf-v4-minio: {}
 
 configs:
   redis-conf:
