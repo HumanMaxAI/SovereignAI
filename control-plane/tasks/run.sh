@@ -1,0 +1,22 @@
+#!/bin/sh
+set -eu
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+. "$ROOT/deploy/compose/images.lock.env"
+case "$1" in
+    l3-check)
+        L3_ADMIN=$(python3 -c 'import secrets;print(secrets.token_urlsafe(32))')
+        export L3_ADMIN
+        program=check_tasks.py
+        set -- --network none -e L3_DB=/tmp/tasks.sqlite
+        ;;
+    l3-serve)
+        : "${L3_ADMIN:?Set L3_ADMIN to a random secret first}"
+        program=server.py
+        set -- -p "127.0.0.1:${L3_PORT:-8093}:8000" -v "${L3_VOLUME:-sovereignai-l3}:/home/nonroot" -e L3_DB=/home/nonroot/tasks.sqlite
+        ;;
+    *) exit 2 ;;
+esac
+exec docker run --rm --read-only --tmpfs /tmp:rw,size=128m --cap-drop ALL --security-opt no-new-privileges \
+    -v "$ROOT/control-plane/tasks:/tasks:ro" -v "$ROOT/trust-engine:/trust:ro" \
+    -e PYTHONPATH=/tasks:/trust -e L3_ADMIN -e HOME=/tmp "$@" \
+    --entrypoint /opt/litellm/bin/python "$LITELLM_IMAGE" "/tasks/$program"

@@ -6,7 +6,7 @@ DEPLOY="$ROOT/deploy/compose"
 ENV_FILE=${LLMOPS_ENV_FILE:-"$DEPLOY/.env"}
 
 usage() {
-    echo "Usage: $0 {init|init-db|init-langfuse} | {opc|enterprise} <docker compose arguments>" >&2
+    echo "Usage: $0 {init|init-db|init-langfuse|guardrails-check|kya-check|l3-check|l3-serve} | {opc|enterprise} <docker compose arguments>" >&2
     echo "Operations: opc pull-chat | opc pull-models (online only) or {opc|enterprise} {doctor|smoke|eval [datasets|fetch ID|run ID [--download] [--limit N] [--lens]|lens RUN_ID|moonshot|performance|history|show RUN_ID] [--model ID] [--export]|benchmark [options]|backup <file>|restore-check <file>}" >&2
     echo "Run without arguments for the menu, or use opc {minimal|standard|advanced} [command]." >&2
     echo "Set LLMOPS_ONLINE=1 only while provisioning model artifacts." >&2
@@ -38,6 +38,28 @@ LF_SECRETS="DB REDIS CLICKHOUSE S3 AUTH SALT ENCRYPTION PASSWORD PUBLIC SECRET"
 MODE=$1
 shift
 case "$MODE" in
+    l3-check|l3-serve)
+        [ "$#" -eq 0 ] || usage
+        exec sh "$ROOT/control-plane/tasks/run.sh" "$MODE"
+        ;;
+    kya-check)
+        [ "$#" -eq 0 ] || usage
+        exec sh "$ROOT/control-plane/guardrails/kya.sh"
+        ;;
+    guardrails-check)
+        [ "$#" -eq 0 ] || usage
+        # Run the pinned proxy and a synthetic provider on isolated loopback.
+        . "$DEPLOY/images.lock.env"
+        LLMOPS_GUARDRAILS=1 LLMOPS_LANGFUSE=0 python3 "$ROOT/llmops/scripts/catalogue.py" opc 0 |
+            docker run --rm -i --network none --user 65532:65532 --cap-drop ALL \
+                --security-opt no-new-privileges --read-only --tmpfs /tmp:rw,size=256m \
+                -v "$ROOT/control-plane/guardrails:/checks:ro" \
+                -v "$ROOT/llmops/routing/litellm/cache_policy.py:/hooks/cache_policy.py:ro" \
+                -e HOME=/tmp -e PYTHONPATH=/checks:/hooks -e LITELLM_LOCAL_MODEL_COST_MAP=True \
+                -e LITELLM_TELEMETRY=False -e RESPONSE_CACHE_ENABLED=false \
+                --entrypoint /opt/litellm/bin/python "$LITELLM_IMAGE" -u /checks/check.py
+        exit 0
+        ;;
     init-langfuse)
         [ "$#" -eq 0 ] || usage
         if [ ! -e "$ENV_FILE" ]; then
