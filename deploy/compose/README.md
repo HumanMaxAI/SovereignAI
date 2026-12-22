@@ -13,6 +13,10 @@ the Langfuse stack. Minimal also stops the local MCP tools and test Agent.
 Volumes and database registrations persist. Presets share one project and
 model storage. Models must be provisioned separately.
 
+## Optional content guardrails
+
+Run `./llmops/stack.sh guardrails-check` to verify the pinned LiteLLM proxy against a synthetic provider without starting the stack. Export `LLMOPS_GUARDRAILS=1` in the launching shell before deployment to enable [the shared rules](../../control-plane/guardrails/README.md) and disable response caching. The default is off. Keep the flag consistent across redeployments. For chat text the gateway blocks matching credentials on input and masks them on output. Customer fields are masked by default. Plaintext requires both a verified Agent ID in `CUSTOMER_PLAINTEXT_AGENTS` and a route confined to `CUSTOMER_INTERNAL_BASES` without fallback. Both lists default to empty. The check uses synthetic identities and loopback destinations.
+
 ## Compose files
 
 All three OPC presets use [compose.yaml](compose.yaml). Minimal runs the base services.

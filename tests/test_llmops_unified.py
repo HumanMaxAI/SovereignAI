@@ -33,6 +33,37 @@ class Unified(unittest.TestCase):
         return json.loads(subprocess.check_output([STACK, "opc", *args, "config", "--format", "json"],
                                                   env=dict(self.env, **flags)))
 
+    def test_guardrails_are_opt_in_and_disable_response_cache(self):
+        policy = (ROOT / "control-plane/guardrails/litellm.yaml").read_text()
+        for args in [("opc", "minimal"), ("opc", "standard"), ("opc", "advanced"), ("enterprise",)]:
+            for enabled in ("0", "1"):
+                with self.subTest(args=args, enabled=enabled):
+                    config = json.loads(subprocess.check_output(
+                        [STACK, *args, "config", "--format", "json"],
+                        env=dict(self.env, LLMOPS_GUARDRAILS=enabled,
+                                 CUSTOMER_PLAINTEXT_AGENTS="fixture-id",
+                                 CUSTOMER_INTERNAL_BASES="http://inference:11434",
+                                 OPC_RESPONSE_CACHE="true", ENTERPRISE_RESPONSE_CACHE="true")))
+                    routes = config["configs"]["routes"]["content"]
+                    gateway = config["services"]["litellm"]["environment"]
+                    self.assertEqual(policy in routes, enabled == "1")
+                    self.assertEqual("customer_policy.handler" in routes, enabled == "1")
+                    mounts = config["services"]["litellm"]["volumes"]
+                    self.assertEqual(any(v["target"].endswith("/customer_policy.py") for v in mounts),
+                                     enabled == "1")
+                    self.assertEqual(gateway.get("CUSTOMER_PLAINTEXT_AGENTS"),
+                                     "fixture-id" if enabled == "1" else None)
+                    self.assertEqual(gateway.get("CUSTOMER_INTERNAL_BASES"),
+                                     "http://inference:11434" if enabled == "1" else None)
+                    self.assertEqual("guardrails:" in routes, enabled == "1")
+                    self.assertIn("cache_policy.handler", routes)
+                    self.assertEqual("lf_export.handler" in routes, "advanced" in args)
+                    cache = "false" if enabled == "1" else "true"
+                    self.assertIn("  cache: " + cache + "\n", routes)
+                    self.assertEqual(gateway["RESPONSE_CACHE_ENABLED"], cache)
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.config("minimal", LLMOPS_GUARDRAILS="typo")
+
     def test_presets(self):
         flags = dict(LLMOPS_AGENT="1", LLMOPS_MCP="1", LLMOPS_LANGFUSE="1")
         minimal = self.config("minimal", **flags)

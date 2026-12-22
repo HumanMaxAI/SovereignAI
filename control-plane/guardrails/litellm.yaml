@@ -1,0 +1,20 @@
+# The proxy applies credential rules even to trusted Agents.
+guardrails:
+  - guardrail_name: sovereign-input
+    litellm_params:
+      guardrail: litellm_content_filter
+      mode: pre_call
+      default_on: true
+      patterns:
+        - &key {pattern_type: regex, name: api_key, pattern: 'sk-[a-zA-Z0-9_-]{20,180}', action: BLOCK}
+        - &password {pattern_type: regex, name: password, pattern: '(?:密码|口令|\b(?:password|passwd|pwd)\b)["'']?\s{0,8}(?:[:：=]|是)\s{0,8}(?:"[^"\r\n]{1,256}"|''[^''\r\n]{1,256}''|["'']?[^\s,，;；"''}]{1,128})', action: BLOCK}
+        - &token {pattern_type: regex, name: credential, pattern: '(?:密钥|\b(?:api[_-]?key|access[_-]?token|client_secret)\b)["'']?\s{0,8}[:：=]\s{0,8}(?:"[^"\r\n]{1,256}"|''[^''\r\n]{1,256}''|["'']?[^\s,，;；"''}]{1,180})|\bBearer\s{1,8}[a-z0-9._~+/=-]{8,256}|-----BEGIN (?:[A-Z0-9]+ )?PRIVATE KEY-----[A-Za-z0-9+/=\r\n]{0,16384}(?:-----END (?:[A-Z0-9]+ )?PRIVATE KEY-----)?', action: BLOCK}
+  - guardrail_name: sovereign-output
+    litellm_params:
+      guardrail: litellm_content_filter
+      mode: post_call
+      default_on: true
+      patterns:
+        - {<<: *key, action: MASK}
+        - {<<: *password, action: MASK}
+        - {<<: *token, action: MASK}

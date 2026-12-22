@@ -4,6 +4,8 @@
 
 [模型部署资源索引](docs/model-resources.zh-CN.md) · [参数、权重大小与内存预算 CSV](docs/model-resources.csv)
 
+[L3 本地委托、MCP 审批与审计](control-plane/tasks/README.md) · `./llmops/stack.sh l3-check`
+
 ## What · 什么是主权 AI？
 
 主权 AI 意味着你有能力决定数据在哪里处理、使用哪个模型、谁可以访问，并能在需要时更换模型或运行环境。

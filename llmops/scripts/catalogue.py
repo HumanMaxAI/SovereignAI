@@ -76,6 +76,13 @@ def render(profile, catalogue, online):
         services["inference"] = {**worker_settings(online), "deploy": reservation(devices)}
     config = (ROOT / "llmops/routing/litellm/config.yaml").read_text()
     switch = "${OPC_RESPONSE_CACHE:-true}" if opc else "${ENTERPRISE_RESPONSE_CACHE:-false}"
+    guardrails = os.getenv("LLMOPS_GUARDRAILS", "0")
+    if guardrails not in ("0", "1"):
+        sys.exit("LLMOPS_GUARDRAILS must be 0 or 1")
+    if guardrails == "1":
+        # Avoid replaying unfiltered responses or caching raw model output.
+        switch = "false"
+        config += "\n" + (ROOT / "control-plane/guardrails/litellm.yaml").read_text()
     env["RESPONSE_CACHE_ENABLED"] = switch
     config = config.replace("RESPONSE_CACHE_ENABLED", switch)
     if os.getenv("LLMOPS_LANGFUSE") == "1":
@@ -85,6 +92,13 @@ def render(profile, catalogue, online):
         config = config.replace('["cache_policy.handler"]', '["cache_policy.handler", "lf_export.handler"]')
     if os.getenv("LLMOPS_MCP") == "1":
         gateway.setdefault("networks", []).extend(["tools", "agents"])
+    if guardrails == "1":
+        env["CUSTOMER_PLAINTEXT_AGENTS"] = "${CUSTOMER_PLAINTEXT_AGENTS:-}"
+        env["CUSTOMER_INTERNAL_BASES"] = "${CUSTOMER_INTERNAL_BASES:-}"
+        gateway.setdefault("volumes", []).append(
+            "../../control-plane/guardrails/customer_policy.py:/etc/sovereignai/customer_policy.py:ro"
+        )
+        config = config.replace('callbacks: [', 'callbacks: ["customer_policy.handler", ', 1)
     routes = []
     for name, entry in entries.items():
         kind = entry["type"]
