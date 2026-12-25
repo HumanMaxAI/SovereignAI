@@ -239,7 +239,10 @@ the full Python unit suite. A temporary MinIO container with a fresh isolated
 volume passed its `mc ready local` health check. The pinned LiteLLM image still
 contains orjson 3.13.0 and the PostgreSQL image still contains unpatched libxml2
 (no fixed releases as of 2026-12-26); keep both on trusted, isolated networks
-and refresh the digests when upstream fixes are published. linux/amd64 runtime
+and refresh the digests when upstream fixes are published. See the
+[2026-12-26 image update and vulnerability audit summary](IMAGES.md#2026-12-26-镜像更新与漏洞对比审计摘要)
+in IMAGES.md for the full digest/severity comparison, unfixed-finding mitigations,
+Trivy commands, and the language-package scanning caveat. linux/amd64 runtime
 execution, live inference, and MCP/evaluation live flows were not re-run for
 this update.
 
