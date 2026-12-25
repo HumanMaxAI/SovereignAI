@@ -51,7 +51,7 @@ Official runtime definitions: [LiteLLM](https://github.com/docker-hardened-image
 ### 漏洞对比（旧 → 新）
 
 - 扫描日期：2026-12-26（本地时间）；环境：Docker 29.10.2，linux/arm64；工具：Trivy 0.69.3；漏洞库 Version 2，UpdatedAt `2026-12-25 13:08:08 UTC`（DownloadedAt `2026-12-25 20:32:54 UTC`）；Python 包另查 OSV API 与 PyPI。扫描命令见本节末尾“Trivy 扫描命令与新 LiteLLM 语言包补扫步骤”。
-- 数据状态：旧镜像基线（旧 LiteLLM 398、旧 PostgreSQL 511）已独立复核；新镜像 231/507/0 计数目前只有开发自测数据，标注为**待独立复核**，复测时需按末尾步骤重新扫描并合并计数，不能据此写成已独立验证通过。
+- 数据状态：旧镜像基线（旧 LiteLLM 398、旧 PostgreSQL 511）已独立复核；新镜像 231/507/0 计数与 MinIO 旧/新 0 计数目前只有开发自测数据，标注为**待独立复核**，复测时需按末尾步骤重新扫描并合并计数，不能据此写成已独立验证通过。
 
 | 镜像 | 版本/digest（见上表完整值） | CRITICAL | HIGH | MEDIUM | LOW | UNKNOWN | 合计与构成 |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
@@ -59,14 +59,14 @@ Official runtime definitions: [LiteLLM](https://github.com/docker-hardened-image
 | LiteLLM 新（开发自测，待独立复核） | 1.115.1-debian13（`sha256:6728...`） | 1 | 54 | 96 | 49 | 31 | 231 = Debian 200 + Node 26 + Python 5 |
 | PostgreSQL 旧（基线已独立复核） | 19.0-trixie（`sha256:ffa9...`） | 2 | 116 | 194 | 157 | 42 | 511 = Debian 445 + gosu 66 |
 | PostgreSQL 新（开发自测，待独立复核） | 19.0-trixie（`sha256:a3b4...`） | 2 | 114 | 194 | 155 | 42 | 507 = Debian 441 + gosu 66 |
-| MinIO 旧（基线已独立复核） | 缓存 latest（`sha256:d55f...`，RELEASE.2026-12-14） | 0 | 0 | 0 | 0 | 0 | 0（Wolfi 27 个包） |
+| MinIO 旧（开发自测，待独立复核） | 缓存 latest（`sha256:d55f...`，RELEASE.2026-12-14） | 0 | 0 | 0 | 0 | 0 | 0（Wolfi 27 个包） |
 | MinIO 新（开发自测，待独立复核） | 固定 digest（`sha256:c993...`，RELEASE.2026-12-21） | 0 | 0 | 0 | 0 | 0 | 0（image 模式 Wolfi 27 个包；另提取 `/usr/bin/minio` rootfs 解析 go1.27.5 为 0） |
 
 关键修复：
 
 - LiteLLM：openssl/libssl3t64 3.5.7-1~deb13u3 → 3.5.10-1~deb13u1；libc6 2.41-12+deb13u4 → u6；krb5 1.21.3-5+deb13u1 → u2；libzstd1 1.5.7+dfsg-1+deb13u0 → u1；pypdf 7.1.0 → 7.4.2（OSV 修复 7.2.0）；semver 3.1.2 → 3.2.2（OSV 修复 3.1.3）；filelock 4.2.12 → 4.7.0（OSV 修复 4.3.0）；minimatch 11.0.1 → 11.0.8（移除旧 HIGH/MEDIUM，新出现 LOW CVE-2026-141514，fixed 11.0.10）。
 - PostgreSQL：passwd/login.defs 1:4.17.4-2 → 1:4.17.5-0+deb13u1，修复 HIGH CVE-2026-150246 与 LOW CVE-2026-135901；libxml2 CRITICAL CVE-2026-6653、gosu CRITICAL CVE-2025-68121 + 29 HIGH 仍在。
-- MinIO：新旧均未发现漏洞；旧缓存 latest 为 RELEASE.2026-12-14，新固定 digest 为 RELEASE.2026-12-21。
+- MinIO：新旧均未发现漏洞（均为开发自测数据，待独立复核；Docker 恢复后补扫复核）；旧缓存 latest 为 RELEASE.2026-12-14，新固定 digest 为 RELEASE.2026-12-21。
 
 ### 无修复版/镜像内未修复 CRITICAL/HIGH 清单与缓解
 
@@ -93,7 +93,7 @@ Official runtime definitions: [LiteLLM](https://github.com/docker-hardened-image
 
 镜像内未修复但上游已有修复版（仍按未验证可达性处理）：
 
-- **PostgreSQL gosu v1.24.6（Go 1.24.6）**：CVE-2025-68121 CRITICAL + 29 HIGH（Trivy 显示 Go 1.24.11–1.24.13、1.25.x、1.26.x 等有修复版本；29 HIGH 的完整 CVE 编号未验证，待按下方 Trivy 命令重扫确认），Docker Official Image 尚未重建 gosu。实际利用和项目内实际可达性**未验证**；部署依据：gosu 仅用于容器入口阶段降权。现有缓解：保持 `cap_drop: [ALL]`、`no-new-privileges` 与最小挂载，等待官方镜像重建后更新 `POSTGRES_IMAGE` digest。
+- **PostgreSQL gosu 1.20（Go 1.24.6 stdlib）**：CVE-2025-68121 CRITICAL + 29 HIGH（Trivy 显示 Go 1.24.11–1.24.13、1.25.x、1.26.x 等有修复版本；29 HIGH 的完整 CVE 编号未验证，待按下方 Trivy 命令重扫确认），Docker Official Image 尚未重建 gosu（gosu 二进制版本为 1.20；Go 1.24.6 是 Trivy 报告 stdlib 的版本）。实际利用和项目内实际可达性**未验证**；部署依据：gosu 仅用于容器入口阶段降权。现有缓解：保持 `cap_drop: [ALL]`、`no-new-privileges` 与最小挂载，等待官方镜像重建后更新 `POSTGRES_IMAGE` digest。
 - **LiteLLM Node/工具链**：tar 7.5.21（18 HIGH + 1 MED，记录中确认 CVE-2026-140118 等；完整 CVE 编号未验证，待按下方 Trivy 命令重扫确认；上游可修 7.5.24/8.0.x）、http-cache-semantics 4.2.0（HIGH CVE-2026-93750，上游修 4.3.0）、glob 14.0.2（2 MED：CVE-2026-137196、CVE-2026-144291）、postcss-selector-parser 7.1.6（MED：CVE-2026-144684）、semver 7.8.4（MED：CVE-2026-137201）、minimatch 11.0.8（LOW CVE-2026-141514，fixed 11.0.10）。实际利用和项目内实际可达性**未验证**；部署依据：属镜像内 npm/工具链，未见网关请求主路径直接调用，不据此推断为安全。现有缓解：保持最小权限与网络隔离，随 DHI 镜像更新处理。
 - **另有 MED 无修复版项**：pillow 13.0.0 CVE-2026-137940（LiteLLM，OSV 无修复版）。当前 OPC/enterprise 路由配置未启用图片/PDF 处理（配置依据），但项目内实际可达性**未验证**，不推断为安全。修复前不要向网关开放不可信图片/多模态输入；随 DHI 镜像更新处理。
 
