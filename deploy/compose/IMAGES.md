@@ -55,12 +55,12 @@ Official runtime definitions: [LiteLLM](https://github.com/docker-hardened-image
 
 | 镜像 | 版本/digest（见上表完整值） | CRITICAL | HIGH | MEDIUM | LOW | UNKNOWN | 合计与构成 |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| LiteLLM 旧 | 1.110.0-debian13（`sha256:8bdd...`） | 1 | 121 | 154 | 91 | 31 | 398 = Debian 334 + Node 27 + Python 37 |
-| LiteLLM 新 | 1.115.1-debian13（`sha256:6728...`） | 1 | 54 | 96 | 49 | 31 | 231 = Debian 200 + Node 26 + Python 5 |
-| PostgreSQL 旧 | 19.0-trixie（`sha256:ffa9...`） | 2 | 116 | 194 | 157 | 42 | 511 = Debian 445 + gosu 66 |
-| PostgreSQL 新 | 19.0-trixie（`sha256:a3b4...`） | 2 | 114 | 194 | 155 | 42 | 507 = Debian 441 + gosu 66 |
-| MinIO 旧 | 缓存 latest（`sha256:d55f...`，RELEASE.2026-12-14） | 0 | 0 | 0 | 0 | 0 | 0（Wolfi 27 个包） |
-| MinIO 新 | 固定 digest（`sha256:c993...`，RELEASE.2026-12-21） | 0 | 0 | 0 | 0 | 0 | 0（image 模式 Wolfi 27 个包；另提取 `/usr/bin/minio` rootfs 解析 go1.27.5 为 0） |
+| LiteLLM 旧（基线已独立复核） | 1.110.0-debian13（`sha256:8bdd...`） | 1 | 121 | 154 | 91 | 31 | 398 = Debian 334 + Node 27 + Python 37 |
+| LiteLLM 新（开发自测，待独立复核） | 1.115.1-debian13（`sha256:6728...`） | 1 | 54 | 96 | 49 | 31 | 231 = Debian 200 + Node 26 + Python 5 |
+| PostgreSQL 旧（基线已独立复核） | 19.0-trixie（`sha256:ffa9...`） | 2 | 116 | 194 | 157 | 42 | 511 = Debian 445 + gosu 66 |
+| PostgreSQL 新（开发自测，待独立复核） | 19.0-trixie（`sha256:a3b4...`） | 2 | 114 | 194 | 155 | 42 | 507 = Debian 441 + gosu 66 |
+| MinIO 旧（基线已独立复核） | 缓存 latest（`sha256:d55f...`，RELEASE.2026-12-14） | 0 | 0 | 0 | 0 | 0 | 0（Wolfi 27 个包） |
+| MinIO 新（开发自测，待独立复核） | 固定 digest（`sha256:c993...`，RELEASE.2026-12-21） | 0 | 0 | 0 | 0 | 0 | 0（image 模式 Wolfi 27 个包；另提取 `/usr/bin/minio` rootfs 解析 go1.27.5 为 0） |
 
 关键修复：
 
@@ -70,14 +70,14 @@ Official runtime definitions: [LiteLLM](https://github.com/docker-hardened-image
 
 ### 无修复版/镜像内未修复 CRITICAL/HIGH 清单与缓解
 
-以下依据 2026-12-26 的 Trivy 结果、OSV/PyPI 查询和安全评审第 2 节 M-2/L-7；完整清单可用下方 Trivy 命令重新生成。
+以下依据 2026-12-26 的 Trivy 结果、OSV/PyPI 查询和安全评审第 2 节 M-2/L-7；完整清单可用下方 Trivy 命令重新生成。表中各项的“未验证”均指实际利用与项目内实际可达性未验证，不据此推断为安全。
 
 无修复版（上游无已发布修复版）的 CRITICAL/HIGH 逐项如下：
 
 | 编号（严重级别） | 所在组件（镜像） | 本项目可达性及依据 | 现有缓解措施 |
 | --- | --- | --- | --- |
-| CVE-2026-120506 CRITICAL；CVE-2026-111182、CVE-2026-111186 HIGH；另 MED CVE-2026-111189 | orjson 3.13.0（LiteLLM，Python 包） | 实际利用**未验证**；代码路径依据：安全评审 M-2 指出网关用 orjson 解析请求体，持网关密钥或触达相应序列化路径者可能触达 | compose 仅绑定 `127.0.0.1:4000`、只对可信调用方开放、使用受限虚拟密钥、限制请求大小与速率、保持网关网络隔离；监控 DHI catalog/PyPI/OSV，修复版发布后更新 `LITELLM_IMAGE` digest。1.115.1 尚未消除 M-2（OSV 影响 3.10.6–3.13.0，PyPI 最新仍为 3.13.0，仅有 git 修复提交） |
-| CVE-2026-6653 CRITICAL；CVE-2026-74860、CVE-2026-86138、CVE-2026-86140、CVE-2026-86142、CVE-2026-86143、CVE-2026-86144 HIGH | libxml2 2.12.7+dfsg+really2.9.14-2.1+deb13u3（PostgreSQL） | 实际利用**未验证**；功能面依据：仅在使用 XML/XPATH 等 PostgreSQL XML 功能或可执行任意 SQL 时可达；当前 DB 仅在 internal `database` 网络、无宿主端口，LiteLLM 以非 superuser 的 `litellm` 角色连接 | 限制 DB 访问面与角色权限、不要把不可信 XML 送入 SQL、关注 Debian/libxml2 修复并随官方镜像 digest 更新；更强隔离需另行评估裁剪/禁用 XML 支持 |
+| CVE-2026-120506 CRITICAL；CVE-2026-111182、CVE-2026-111186 HIGH；另 MED CVE-2026-111189 | orjson 3.13.0（LiteLLM，Python 包） | 实际利用**未验证**，项目内实际可达性**未验证**；代码路径依据：安全评审 M-2 指出网关用 orjson 解析请求体，持网关密钥或触达相应序列化路径者可能触达 | compose 仅绑定 `127.0.0.1:4000`、只对可信调用方开放、使用受限虚拟密钥、限制请求大小与速率、保持网关网络隔离；监控 DHI catalog/PyPI/OSV，修复版发布后更新 `LITELLM_IMAGE` digest。1.115.1 尚未消除 M-2（OSV 影响 3.10.6–3.13.0，PyPI 最新仍为 3.13.0，仅有 git 修复提交） |
+| CVE-2026-6653 CRITICAL；CVE-2026-74860、CVE-2026-86138、CVE-2026-86140、CVE-2026-86142、CVE-2026-86143、CVE-2026-86144 HIGH | libxml2 2.12.7+dfsg+really2.9.14-2.1+deb13u3（PostgreSQL） | 实际利用**未验证**，项目内是否使用 XML/XPATH 及实际可达性**未验证**；功能面依据：仅在使用 XML/XPATH 等 PostgreSQL XML 功能或可执行任意 SQL 时可达；当前 DB 仅在 internal `database` 网络、无宿主端口，LiteLLM 以非 superuser 的 `litellm` 角色连接 | 限制 DB 访问面与角色权限、不要把不可信 XML 送入 SQL、关注 Debian/libxml2 修复并随官方镜像 digest 更新；更强隔离需另行评估裁剪/禁用 XML 支持 |
 | CVE-2026-119373、CVE-2026-119374、CVE-2026-119379、CVE-2026-119586、CVE-2026-154739、CVE-2026-154740 HIGH | libsqlite3-0 3.46.1-7+deb13u2（LiteLLM 3.46.1-7+deb13u2+dhi10、PostgreSQL 3.46.1-7+deb13u2） | **未验证**（未定位本项目请求路径直接使用该库，不据此推断安全） | 无针对性修复；依靠容器最小权限、`cap_drop: [ALL]`、无宿主端口与网络隔离，等待上游基础镜像更新 |
 | CVE-2026-113351、CVE-2026-115506、CVE-2026-117610、CVE-2026-118370、CVE-2026-137992 HIGH | libexpat1 2.9.0-1~deb13u1+dhi6（LiteLLM） | **未验证**（基础 XML 解析库，未定位本项目直接调用路径，不据此推断安全） | 无针对性修复；依靠最小权限与网络隔离，随 DHI 镜像更新 |
 | CVE-2026-76642、CVE-2026-78408、CVE-2026-78409、CVE-2026-78410 HIGH | libuuid1 2.41.5-0+deb13u1+dhi5（LiteLLM）；util-linux 组 1:2.41.5-0+deb13u1（PostgreSQL：bsdutils/libblkid1/liblastlog2-2/libmount1/libsmartcols1/libuuid1/login/mount/util-linux） | **未验证** | 无针对性修复；依靠最小权限与网络隔离，随上游镜像更新 |
@@ -93,9 +93,9 @@ Official runtime definitions: [LiteLLM](https://github.com/docker-hardened-image
 
 镜像内未修复但上游已有修复版（仍按未验证可达性处理）：
 
-- **PostgreSQL gosu v1.24.6（Go 1.24.6）**：CVE-2025-68121 CRITICAL + 29 HIGH（Trivy 显示 Go 1.24.11–1.24.13、1.25.x、1.26.x 等有修复版本，具体编号用下方命令重新生成），Docker Official Image 尚未重建 gosu。可达性**未验证**；部署依据：gosu 用于容器入口阶段降权，通常不暴露于网络请求或 SQL。现有缓解：保持 `cap_drop: [ALL]`、`no-new-privileges` 与最小挂载，等待官方镜像重建后更新 `POSTGRES_IMAGE` digest。
-- **LiteLLM Node/工具链**：tar 7.5.21（18 HIGH + 1 MED，上游可修 7.5.24/8.0.x，如 CVE-2026-140118 等）、http-cache-semantics 4.2.0（HIGH CVE-2026-93750，上游修 4.3.0）、glob 14.0.2（2 MED）、postcss-selector-parser 7.1.6（MED）、semver 7.8.4（MED）、minimatch 11.0.8（LOW CVE-2026-141514，fixed 11.0.10）。可达性**未验证**；部署依据：属镜像内 npm/工具链，未见网关请求主路径直接调用，不据此推断安全。现有缓解：保持最小权限与网络隔离，随 DHI 镜像更新处理。
-- **另有 MED 无修复版项**：pillow 13.0.0 CVE-2026-137940（LiteLLM，OSV 无修复版）；当前 OPC/enterprise 路由未启用图片/PDF 处理，暴露面低（未做利用验证）。修复前不要向网关开放不可信多模态/图片输入；随 DHI 镜像更新处理。
+- **PostgreSQL gosu v1.24.6（Go 1.24.6）**：CVE-2025-68121 CRITICAL + 29 HIGH（Trivy 显示 Go 1.24.11–1.24.13、1.25.x、1.26.x 等有修复版本；29 HIGH 的完整 CVE 编号未验证，待按下方 Trivy 命令重扫确认），Docker Official Image 尚未重建 gosu。实际利用和项目内实际可达性**未验证**；部署依据：gosu 仅用于容器入口阶段降权。现有缓解：保持 `cap_drop: [ALL]`、`no-new-privileges` 与最小挂载，等待官方镜像重建后更新 `POSTGRES_IMAGE` digest。
+- **LiteLLM Node/工具链**：tar 7.5.21（18 HIGH + 1 MED，记录中确认 CVE-2026-140118 等；完整 CVE 编号未验证，待按下方 Trivy 命令重扫确认；上游可修 7.5.24/8.0.x）、http-cache-semantics 4.2.0（HIGH CVE-2026-93750，上游修 4.3.0）、glob 14.0.2（2 MED：CVE-2026-137196、CVE-2026-144291）、postcss-selector-parser 7.1.6（MED：CVE-2026-144684）、semver 7.8.4（MED：CVE-2026-137201）、minimatch 11.0.8（LOW CVE-2026-141514，fixed 11.0.10）。实际利用和项目内实际可达性**未验证**；部署依据：属镜像内 npm/工具链，未见网关请求主路径直接调用，不据此推断为安全。现有缓解：保持最小权限与网络隔离，随 DHI 镜像更新处理。
+- **另有 MED 无修复版项**：pillow 13.0.0 CVE-2026-137940（LiteLLM，OSV 无修复版）。当前 OPC/enterprise 路由配置未启用图片/PDF 处理（配置依据），但项目内实际可达性**未验证**，不推断为安全。修复前不要向网关开放不可信图片/多模态输入；随 DHI 镜像更新处理。
 
 ### Trivy 扫描命令与新 LiteLLM 语言包补扫步骤
 
@@ -108,7 +108,7 @@ trivy image --scanners vuln --format json docker.io/library/postgres@sha256:a3b4
 trivy image --scanners vuln --format json cgr.dev/chainguard/minio@sha256:c993248207127cc1e7d551822093bfc1c23b11b23fa27dea9b97544de95571b7 > /tmp/minio-image.json
 ```
 
-**注意点（新 LiteLLM 1.115.1 语言包漏扫）**：新镜像的 Python/Node 文件归属 Debian 包 `litellm=1.115.1-0`（`/var/lib/dpkg/info/litellm.list` 含 orjson、node_modules 等）。Trivy 0.69.3 的 `image` 模式会跳过被 OS 包拥有的语言文件，输出 `Number of language-specific files num=0`，只报告 Debian 200 项。必须额外提取 `/usr/lib/litellm/lib/python3.13/site-packages` 中的 `.dist-info/METADATA` 与 `node_modules/package.json`，运行 `trivy rootfs`：开发实测得到 Python 5（orjson 4 + pillow 1）与 Node 26，再与 Debian 200 合并为 231。仅运行 `trivy image` 会漏报新镜像的 orjson 严重漏洞。
+**注意点（新 LiteLLM 1.115.1 语言包漏扫）**：新镜像的 Python/Node 文件归属 Debian 包 `litellm=1.115.1-0`（`/var/lib/dpkg/info/litellm.list` 含 orjson、node_modules 等）。Trivy 0.69.3 的 `image` 模式会跳过被 OS 包拥有的语言文件，输出 `Number of language-specific files num=0`，只报告 Debian 200 项。必须额外提取 `/usr/lib/litellm/lib/python3.13/site-packages` 中的 `.dist-info/METADATA` 与 `node_modules/package.json`，运行 `trivy rootfs`：开发实测得到 Python 5（orjson 4 + pillow 1）与 Node 26，再与 Debian 200 合并为 231；该语言包漏扫结果与计数均为开发自测数据，待独立复核。仅运行 `trivy image` 会漏报新镜像的 orjson 严重漏洞。
 
 重新验证步骤（最小复核命令示意；使用临时目录并在结束后清理）：
 
@@ -133,7 +133,7 @@ out.close()
 trivy rootfs --scanners vuln --format json /tmp/litellm-lang > /tmp/litellm-lang.json
 ```
 
-合并计数前先确认 `trivy image` JSON 中没有 `python-pkg`/`node-pkg` target；若 Trivy 升级后已包含，应按包名+漏洞 ID 去重而不是直接相加。合并思路示例（开发实测应得到 LiteLLM 新镜像 231 项：CRITICAL 1 / HIGH 54 / MEDIUM 96 / LOW 49 / UNKNOWN 31）：
+合并计数前先确认 `trivy image` JSON 中没有 `python-pkg`/`node-pkg` target；若 Trivy 升级后已包含，应按包名+漏洞 ID 去重而不是直接相加。合并思路示例（开发自测应得到 LiteLLM 新镜像 231 项：CRITICAL 1 / HIGH 54 / MEDIUM 96 / LOW 49 / UNKNOWN 31；待独立复核）：
 
 ```sh
 python3 - <<'PY'
