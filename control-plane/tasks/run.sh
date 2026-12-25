@@ -13,6 +13,12 @@ case "$1" in
         : "${L3_ADMIN:?Set L3_ADMIN to a random secret first}"
         program=server.py
         set -- -p "127.0.0.1:${L3_PORT:-8093}:8000" -v "${L3_VOLUME:-sovereignai-l3}:/home/nonroot" -e L3_DB=/home/nonroot/tasks.sqlite
+        if [ -n "${L3_NAME:-}" ]; then
+            set -- "$@" --name "$L3_NAME"
+        fi
+        if [ -n "${L3_NETWORK:-}" ]; then
+            set -- "$@" --network "$L3_NETWORK"
+        fi
         ;;
     *) exit 2 ;;
 esac
