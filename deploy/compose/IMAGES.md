@@ -50,9 +50,8 @@ Official runtime definitions: [LiteLLM](https://github.com/docker-hardened-image
 
 ### 漏洞对比（旧 → 新）
 
-- 工具：Trivy 0.69.3；漏洞库 Version 2，UpdatedAt `2026-12-25 13:08:08 UTC`（DownloadedAt `2026-12-25 20:32:54 UTC`）。
-- 环境：Docker 29.10.2，linux/arm64；Python 包另查 OSV API 与 PyPI。
-- 状态说明：以下是 2026-12-25 漏洞库与 arm64 环境的开发实测记录。独立复测已核对旧镜像基线（旧 LiteLLM 398、旧 PostgreSQL 511）；新镜像 231/507/0 计数以及下述“新 LiteLLM 语言包漏扫注意点”需按“重新验证”步骤复核，尚未写成独立复测通过结论。
+- 扫描日期：2026-12-26（本地时间）；环境：Docker 29.10.2，linux/arm64；工具：Trivy 0.69.3；漏洞库 Version 2，UpdatedAt `2026-12-25 13:08:08 UTC`（DownloadedAt `2026-12-25 20:32:54 UTC`）；Python 包另查 OSV API 与 PyPI。扫描命令见本节末尾“Trivy 扫描命令与新 LiteLLM 语言包补扫步骤”。
+- 数据状态：旧镜像基线（旧 LiteLLM 398、旧 PostgreSQL 511）已独立复核；新镜像 231/507/0 计数目前只有开发自测数据，标注为**待独立复核**，复测时需按末尾步骤重新扫描并合并计数，不能据此写成已独立验证通过。
 
 | 镜像 | 版本/digest（见上表完整值） | CRITICAL | HIGH | MEDIUM | LOW | UNKNOWN | 合计与构成 |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
@@ -73,13 +72,32 @@ Official runtime definitions: [LiteLLM](https://github.com/docker-hardened-image
 
 以下依据 2026-12-26 的 Trivy 结果、OSV/PyPI 查询和安全评审第 2 节 M-2/L-7；完整清单可用下方 Trivy 命令重新生成。
 
-- **orjson 3.13.0（LiteLLM）**：CVE-2026-120506 CRITICAL、CVE-2026-111182 HIGH、CVE-2026-111186 HIGH、CVE-2026-111189 MED。上游无已发布修复版（OSV 影响 3.10.6–3.13.0，PyPI 最新仍为 3.13.0，仅有 git 修复提交）。可达性：网关使用 orjson 解析请求体，持网关密钥或触达相应序列化路径者可能触达。缓解：compose 仅绑定 `127.0.0.1:4000`、只对可信调用方开放、使用受限虚拟密钥、限制请求大小与速率、保持网关网络隔离；监控 DHI catalog/PyPI/OSV，修复版发布后更新 `LITELLM_IMAGE` digest。1.115.1 尚未消除 M-2。
-- **pillow 13.0.0（LiteLLM）**：CVE-2026-137940 MED，OSV 无修复版。当前 OPC/enterprise 路由未启用图片/PDF 处理，暴露面低。缓解：修复前不要向网关开放不可信多模态/图片输入；随 DHI 镜像更新处理。
-- **libxml2（PostgreSQL）**：CVE-2026-6653 CRITICAL，另 6 HIGH 及多个 MED/LOW 无修复版。仅在使用 XML/XPATH 等 PostgreSQL XML 功能或可执行任意 SQL 时可达。当前数据库仅在 internal `database` 网络、无宿主端口，LiteLLM 以非 superuser 的 `litellm` 角色连接。缓解：限制数据库访问面与角色权限、不要把不可信 XML 送入 SQL、关注 Debian/libxml2 修复并随官方镜像 digest 更新；如策略要求更强隔离，需另行评估裁剪/禁用 XML 支持。
-- **gosu（PostgreSQL，Go 1.24.6）**：CVE-2025-68121 CRITICAL + 29 HIGH。上游 Go 有修复版本，但 Docker Official Image 尚未重建 gosu。gosu 仅用于容器入口阶段降权，通常不暴露于网络请求或 SQL；缓解：保持 `cap_drop: [ALL]`、`no-new-privileges` 与最小挂载，等待官方镜像重建后更新 `POSTGRES_IMAGE` digest。
-- **LiteLLM Node/其他与镜像内未修复项**：tar 7.5.21（18 HIGH + 1 MED，上游可修 7.5.24/8.0.x）、http-cache-semantics 4.2.0（HIGH CVE-2026-93750，上游修 4.3.0）、promzard 3.0.1（HIGH CVE-2026-127109，无修复版）、glob 14.0.2（2 MED）、postcss-selector-parser 7.1.6（MED）、semver 7.8.4（MED）；Debian 无修复高项：libsqlite3-0 6 HIGH、libexpat1 5 HIGH、libuuid1 4 HIGH、krb5 3 HIGH 等。上述属于镜像内 npm/工具链或基础库，非当前网关请求主路径，暴露面低；缓解：保持运行时最小权限与网络隔离，随 DHI 镜像更新处理，完整清单用下方 Trivy 命令重新生成。
+无修复版（上游无已发布修复版）的 CRITICAL/HIGH 逐项如下：
 
-### Trivy 扫描命令与新镜像打包注意点
+| 编号（严重级别） | 所在组件（镜像） | 本项目可达性及依据 | 现有缓解措施 |
+| --- | --- | --- | --- |
+| CVE-2026-120506 CRITICAL；CVE-2026-111182、CVE-2026-111186 HIGH；另 MED CVE-2026-111189 | orjson 3.13.0（LiteLLM，Python 包） | 实际利用**未验证**；代码路径依据：安全评审 M-2 指出网关用 orjson 解析请求体，持网关密钥或触达相应序列化路径者可能触达 | compose 仅绑定 `127.0.0.1:4000`、只对可信调用方开放、使用受限虚拟密钥、限制请求大小与速率、保持网关网络隔离；监控 DHI catalog/PyPI/OSV，修复版发布后更新 `LITELLM_IMAGE` digest。1.115.1 尚未消除 M-2（OSV 影响 3.10.6–3.13.0，PyPI 最新仍为 3.13.0，仅有 git 修复提交） |
+| CVE-2026-6653 CRITICAL；CVE-2026-74860、CVE-2026-86138、CVE-2026-86140、CVE-2026-86142、CVE-2026-86143、CVE-2026-86144 HIGH | libxml2 2.12.7+dfsg+really2.9.14-2.1+deb13u3（PostgreSQL） | 实际利用**未验证**；功能面依据：仅在使用 XML/XPATH 等 PostgreSQL XML 功能或可执行任意 SQL 时可达；当前 DB 仅在 internal `database` 网络、无宿主端口，LiteLLM 以非 superuser 的 `litellm` 角色连接 | 限制 DB 访问面与角色权限、不要把不可信 XML 送入 SQL、关注 Debian/libxml2 修复并随官方镜像 digest 更新；更强隔离需另行评估裁剪/禁用 XML 支持 |
+| CVE-2026-119373、CVE-2026-119374、CVE-2026-119379、CVE-2026-119586、CVE-2026-154739、CVE-2026-154740 HIGH | libsqlite3-0 3.46.1-7+deb13u2（LiteLLM 3.46.1-7+deb13u2+dhi10、PostgreSQL 3.46.1-7+deb13u2） | **未验证**（未定位本项目请求路径直接使用该库，不据此推断安全） | 无针对性修复；依靠容器最小权限、`cap_drop: [ALL]`、无宿主端口与网络隔离，等待上游基础镜像更新 |
+| CVE-2026-113351、CVE-2026-115506、CVE-2026-117610、CVE-2026-118370、CVE-2026-137992 HIGH | libexpat1 2.9.0-1~deb13u1+dhi6（LiteLLM） | **未验证**（基础 XML 解析库，未定位本项目直接调用路径，不据此推断安全） | 无针对性修复；依靠最小权限与网络隔离，随 DHI 镜像更新 |
+| CVE-2026-76642、CVE-2026-78408、CVE-2026-78409、CVE-2026-78410 HIGH | libuuid1 2.41.5-0+deb13u1+dhi5（LiteLLM）；util-linux 组 1:2.41.5-0+deb13u1（PostgreSQL：bsdutils/libblkid1/liblastlog2-2/libmount1/libsmartcols1/libuuid1/login/mount/util-linux） | **未验证** | 无针对性修复；依靠最小权限与网络隔离，随上游镜像更新 |
+| CVE-2026-137717、CVE-2026-144713、CVE-2026-144715 HIGH | krb5（LiteLLM libgssapi-krb5-2/libk5crypto3/libkrb5-3/libkrb5support0 1.21.3-5+deb13u2+dhi3；PostgreSQL 同版本组） | **未验证** | 无针对性修复；依靠最小权限与网络隔离，随上游镜像更新 |
+| CVE-2026-54369 HIGH | libacl1（LiteLLM 2.3.2-2+deb13u0+dhi2；PostgreSQL 2.3.2-2+b1） | **未验证** | 无针对性修复；依靠最小权限与网络隔离，随上游镜像更新 |
+| CVE-2026-146838 HIGH | libc6 组（LiteLLM 2.41-12+deb13u6+dhi3；PostgreSQL libc6/libc-bin/libc-l10n/locales 2.41-12+deb13u6） | **未验证** | 无针对性修复；依靠最小权限与网络隔离，随上游镜像更新 |
+| CVE-2025-69720 HIGH | ncurses/tinfo（LiteLLM libncursesw6/libtinfo6 6.5+20250216-2+deb13u0+dhi6；PostgreSQL ncurses-base/ncurses-bin/libncursesw6/libtinfo6 6.5+20250216-2） | **未验证** | 无针对性修复；依靠最小权限与网络隔离，随上游镜像更新 |
+| CVE-2026-16742 HIGH | systemd 组（LiteLLM libsystemd0 257.13-1~deb13u1+dhi3；PostgreSQL systemd/libsystemd0/libsystemd-shared/libudev1 257.13-1~deb13u1） | **未验证** | 无针对性修复；依靠最小权限与网络隔离，随上游镜像更新 |
+| CVE-2026-24882 HIGH | gnupg 组（PostgreSQL dirmngr/gnupg/gnupg-l10n/gpg/gpg-agent/gpgconf/gpgsm 2.4.7-21+deb13u1+b5 等） | **未验证**（容器运行时未见调用 gpg 的部署配置，不据此推断安全） | 无针对性修复；依靠最小权限与网络隔离，随上游镜像更新 |
+| CVE-2026-91094 HIGH | dpkg 1.22.22（PostgreSQL） | **未验证** | 无针对性修复；依靠最小权限与网络隔离，随上游镜像更新 |
+| CVE-2026-9538 HIGH | perl 组（PostgreSQL libperl5.40/perl/perl-base/perl-modules-5.40 5.40.1-6+deb13u1） | **未验证** | 无针对性修复；依靠最小权限与网络隔离，随上游镜像更新 |
+| CVE-2026-127109 HIGH | promzard 3.0.1（LiteLLM，Node 包） | **未验证**；按部署配置属镜像内 npm/工具链，未见网关请求主路径直接调用，不据此推断安全 | 无针对性修复；保持运行时最小权限与网络隔离，随 DHI 镜像更新 |
+
+镜像内未修复但上游已有修复版（仍按未验证可达性处理）：
+
+- **PostgreSQL gosu v1.24.6（Go 1.24.6）**：CVE-2025-68121 CRITICAL + 29 HIGH（Trivy 显示 Go 1.24.11–1.24.13、1.25.x、1.26.x 等有修复版本，具体编号用下方命令重新生成），Docker Official Image 尚未重建 gosu。可达性**未验证**；部署依据：gosu 用于容器入口阶段降权，通常不暴露于网络请求或 SQL。现有缓解：保持 `cap_drop: [ALL]`、`no-new-privileges` 与最小挂载，等待官方镜像重建后更新 `POSTGRES_IMAGE` digest。
+- **LiteLLM Node/工具链**：tar 7.5.21（18 HIGH + 1 MED，上游可修 7.5.24/8.0.x，如 CVE-2026-140118 等）、http-cache-semantics 4.2.0（HIGH CVE-2026-93750，上游修 4.3.0）、glob 14.0.2（2 MED）、postcss-selector-parser 7.1.6（MED）、semver 7.8.4（MED）、minimatch 11.0.8（LOW CVE-2026-141514，fixed 11.0.10）。可达性**未验证**；部署依据：属镜像内 npm/工具链，未见网关请求主路径直接调用，不据此推断安全。现有缓解：保持最小权限与网络隔离，随 DHI 镜像更新处理。
+- **另有 MED 无修复版项**：pillow 13.0.0 CVE-2026-137940（LiteLLM，OSV 无修复版）；当前 OPC/enterprise 路由未启用图片/PDF 处理，暴露面低（未做利用验证）。修复前不要向网关开放不可信多模态/图片输入；随 DHI 镜像更新处理。
+
+### Trivy 扫描命令与新 LiteLLM 语言包补扫步骤
 
 先更新漏洞库，再按 digest 扫描（基线对比时对旧 lock digest 各扫一次；示例为三个更新后的镜像）：
 
