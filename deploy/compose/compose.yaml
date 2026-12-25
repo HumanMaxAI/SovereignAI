@@ -361,9 +361,10 @@ services:
 
   lf-minio:
     <<: *lf-runtime
-    # DHI MinIO requires an ELS entitlement. Use upstream Langfuse’s selection.
-    pull_policy: always
-    image: cgr.dev/chainguard/minio:latest
+    # DHI MinIO requires an ELS entitlement. Chainguard publishes only rolling
+    # tags, so images.lock.env pins the multi-platform index digest.
+    pull_policy: missing
+    image: ${MINIO_IMAGE:?Load images.lock.env}
     environment:
       MINIO_ROOT_USER: langfuse
       MINIO_ROOT_PASSWORD: ${LF_S3:-}

@@ -86,6 +86,29 @@ class ComposeContracts(unittest.TestCase):
                     self.assertEqual(service["user"], "999:999" if database else "65532:65532")
                     self.assertEqual(service["cap_drop"], ["ALL"])
 
+    def test_image_lock_pins_index_digests_and_minio(self):
+        lock = (ROOT / "deploy/compose/images.lock.env").read_text()
+        images = dict(
+            line.split("=", 1)
+            for line in lock.splitlines()
+            if line and not line.startswith("#")
+        )
+        self.assertTrue(images)
+        for name, reference in images.items():
+            with self.subTest(image=name):
+                self.assertRegex(name, r"^[A-Z0-9_]+_IMAGE$")
+                self.assertRegex(reference, r"@sha256:[a-f0-9]{64}$")
+                self.assertNotIn(":latest", reference)
+        self.assertRegex(images["LITELLM_IMAGE"], r"^dhi[.]io/litellm:1[.]115[.]1-debian13@sha256:")
+        self.assertRegex(images["POSTGRES_IMAGE"], r"^(docker[.]io/library/)?postgres:19[.]0-trixie@sha256:")
+        self.assertRegex(images["MINIO_IMAGE"], r"^cgr[.]dev/chainguard/minio@sha256:[a-f0-9]{64}$")
+        for profile in ("opc", "enterprise"):
+            services = self.render(profile)["services"]
+            self.assertEqual(services["litellm"]["image"], images["LITELLM_IMAGE"])
+            self.assertEqual(services["litellm-migrate"]["image"], images["LITELLM_IMAGE"])
+            self.assertEqual(services["postgres"]["image"], images["POSTGRES_IMAGE"])
+            self.assertEqual(services["postgres-init"]["image"], images["POSTGRES_IMAGE"])
+
     def test_provisioning_egress_is_opt_in_and_only_for_inference(self):
         for profile in ("opc", "enterprise"):
             with self.subTest(profile=profile):

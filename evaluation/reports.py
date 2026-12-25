@@ -264,7 +264,7 @@ def request_scores(report):
 
 
 def publish_scores(profile, report):
-    """LiteLLM 1.110.0 stores eval_information in SpendLogs JSONB. Never replace existing scores."""
+    """LiteLLM 1.110.0+ stores eval_information in SpendLogs JSONB. Never replace existing scores."""
     scores = request_scores(report)
     if not scores:
         return 0

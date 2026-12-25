@@ -61,7 +61,7 @@ Existing environment files from the database-free version can be upgraded with `
 
 `allow_requests_on_db_unavailable` remains false. The probe now requires connected database readiness and rejects database failures rather than treating them as authentication results. Already cached virtual-key decisions may remain usable during a database outage until LiteLLM's authentication cache expires.
 
-Image references come from [images.lock.env](images.lock.env). An approved internal mirror can be configured through image-variable overrides in the private environment file; preserve the same digests and runtime contracts.
+Image references come from [images.lock.env](images.lock.env), including the digest-pinned Chainguard MinIO image. An approved internal mirror can be configured through image-variable overrides in the private environment file; preserve the same digests and runtime contracts.
 
 ## Model catalogue
 
@@ -230,6 +230,19 @@ If startup fails, check daemon availability, registry login, free RAM/VRAM, GPU 
 
 ## Recorded validation
 
+### 2026-12-26 image update validation
+
+On linux/arm64 the 2026-12-26 digest update (LiteLLM 1.115.1-debian13,
+PostgreSQL 19.0-trixie, and pinned Chainguard MinIO) passed Compose rendering
+including the MinIO service, `guardrails-check`, `kya-check`, `l3-check`, and
+the full Python unit suite. A temporary MinIO container with a fresh isolated
+volume passed its `mc ready local` health check. The pinned LiteLLM image still
+contains orjson 3.13.0 and the PostgreSQL image still contains unpatched libxml2
+(no fixed releases as of 2026-12-26); keep both on trusted, isolated networks
+and refresh the digests when upstream fixes are published. linux/amd64 runtime
+execution, live inference, and MCP/evaluation live flows were not re-run for
+this update.
+
 ### Initial inference-only baseline
 
 On 2026-11-21, Docker Engine 29.9.3 / Compose 5.7.0 on linux/arm64 (Docker Desktop, approximately 8 GiB VM memory) passed:
@@ -302,8 +315,10 @@ Run `docker login dhi.io` before the first pull. The Langfuse profile uses
 the same locked Redis and PostgreSQL images as the gateway, with dedicated
 storage. The PostgreSQL 19 volume is separate from previous PostgreSQL 18
 data. Migrate existing data via dump/restore before switching if needed.
-Update Web and Worker together in images.lock.env. Only MinIO tracks a
-floating tag because DHI MinIO requires a separate ELS entitlement.
+Update Web and Worker together in images.lock.env. MinIO uses Chainguard outside
+DHI (ELS required); because Chainguard publishes only rolling tags, its
+multi-platform index digest is pinned in images.lock.env and `lf-minio` pulls it
+only when missing. Update that digest deliberately as a separate change.
 Registry access is required. Back up before updates and check database major
 versions for migration requirements. Fresh lf-v4 volumes keep previous v3
 storage separate. Old traces are not migrated. The UI binds to loopback. It does not
