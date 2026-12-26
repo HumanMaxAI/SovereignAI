@@ -240,8 +240,8 @@ skip the wait), and the three image-reference variables. The script:
   columns or newer migration records can break it. Do not reuse a migrated
   database volume for rollback.
 - This runbook does not change the image vulnerability baselines; see
-  `deploy/compose/IMAGES.md` for unfixed package findings and signature/DHI
-  verification follow-ups.
+  `deploy/compose/IMAGES.md` for unfixed package findings and signature and
+  provenance details.
 
 ## 2026-12-26 rehearsal results
 
@@ -315,8 +315,9 @@ changes off entirely.
   Compose render assertion support the disabled path.
 - No real model provider or external paid inference was called; completions
   used a local stub. Redis, Langfuse, guardrails runtime, L3 task flows, and
-  GPU/vLLM were out of scope. linux/amd64 was not run. DHI cosign/Rekor
-  verification was not done here.
+  GPU/vLLM were out of scope. linux/amd64 was not run. DHI image signature
+  verification is recorded in `deploy/compose/IMAGES.md`; this rehearsal did
+  not repeat it.
 
 **Cleanup.** The rehearsal trap removed only the `sai-mig-456d6765` containers,
 volumes, network, and temporary directory; no prune was used and no other

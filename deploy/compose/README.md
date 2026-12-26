@@ -247,14 +247,21 @@ according to the
 the destructive-migration switch was observed with the quiet window shortened
 to its 180s minimum and a 210s observation (not the default 3600s), using a
 local stub rather than external model inference. linux/amd64 was not scanned
-or run; DHI image signatures remain unverified (no cosign installed, login
-credentials not read; L-6 pending); live inference/cache isolation, MCP,
-Moonshot, complete Langfuse, and evaluation live flows were not re-run for
-this update. See the
+or run. On 2026-12-26 Docker's official public key verified the index
+signatures of the five locked DHI digests (LiteLLM, Langfuse, Langfuse Worker,
+Redis, ClickHouse) by locked index digest; the signature proves Docker
+published the image and it was not modified, not that it has no
+vulnerabilities, and each digest change requires re-verification. PostgreSQL
+has SBOM/SLSA provenance but no signature was found, so it cannot be
+cryptographically verified. DHI signature verification (L-6) is complete;
+remaining unverified items include linux/amd64 scan/run,
+authentication/cache/rate limiting, live inference/cache isolation, MCP,
+Moonshot, complete Langfuse, evaluation live flows, and candidate image
+comparison. See the
 [2026-12-26 image update and vulnerability audit summary](IMAGES.md#2026-12-26-镜像更新与漏洞对比审计摘要)
 in IMAGES.md for the full digest/severity comparison, unfixed-finding mitigations,
-DHI vendor-statement caveats, Trivy commands, and the language-package and
-`mc` scanning caveats.
+signature and provenance details, DHI vendor-statement caveats, Trivy commands,
+and the language-package and `mc` scanning caveats.
 
 ### Initial inference-only baseline
 

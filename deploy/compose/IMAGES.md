@@ -33,7 +33,7 @@ Pinned index digests and their platform manifests for the updated images:
 
 Historical verification: LiteLLM, Ollama, and PostgreSQL startup, CPU inference, database migrations, virtual keys, persistence across container recreation, and logical database backup/restore were verified on linux/arm64 through Docker Desktop on 2026-11-21. vLLM GPU execution remains unverified. Multi-platform image availability does not imply GPU acceleration on every host.
 
-The 2026-12-26 image update (LiteLLM 1.115.1-debian13, the refreshed PostgreSQL 19.0-trixie digest, and the pinned Chainguard MinIO digest) was independently checked on linux/arm64 through Compose rendering, `guardrails-check`, `kya-check`, `l3-check`, the full Python unit suite, and Trivy rescans; linux/amd64 was not scanned or run. The updated LiteLLM image still bundles residual orjson 3.13.0 and FastAPI loads it at startup, but LiteLLM 1.115.1 uses meteorjson 3.13.0 for request parsing and we found no image or repository code using `ORJSONResponse`; reachability is **speculated unreachable and not verified with real requests**. meteorjson 3.13.0 has 3 medium advisories without a fix. The PostgreSQL image still includes libxml2 without upstream fixes, and any account that can execute SQL can call XML functions. MinIO's Trivy 0 does not cover its `mc` binary, which has 5 separately scanned findings. DHI image signatures remain unverified (no cosign locally, login credentials not read). See the audit summary below and the [LiteLLM migration and rollback runbook](../../llmops/routing/litellm/MIGRATION-ROLLBACK.md).
+The 2026-12-26 image update (LiteLLM 1.115.1-debian13, the refreshed PostgreSQL 19.0-trixie digest, and the pinned Chainguard MinIO digest) was independently checked on linux/arm64 through Compose rendering, `guardrails-check`, `kya-check`, `l3-check`, the full Python unit suite, and Trivy rescans; linux/amd64 was not scanned or run. The updated LiteLLM image still bundles residual orjson 3.13.0 and FastAPI loads it at startup, but LiteLLM 1.115.1 uses meteorjson 3.13.0 for request parsing and we found no image or repository code using `ORJSONResponse`; reachability is **speculated unreachable and not verified with real requests**. meteorjson 3.13.0 has 3 medium advisories without a fix. The PostgreSQL image still includes libxml2 without upstream fixes, and any account that can execute SQL can call XML functions. MinIO's Trivy 0 does not cover its `mc` binary, which has 5 separately scanned findings. On 2026-12-26, Docker's official public key verified the index signatures of the five locked DHI digests (LiteLLM, Langfuse, Langfuse Worker, Redis, ClickHouse) by locked index digest; the signature proves Docker published the image and it was not modified, not that it has no vulnerabilities, and each digest change requires re-verification. PostgreSQL has SBOM/SLSA provenance but no signature was found (no cryptographic verification); see 镜像签名与来源证明 below. See the audit summary below and the [LiteLLM migration and rollback runbook](../../llmops/routing/litellm/MIGRATION-ROLLBACK.md).
 
 For updates, inspect the image manifests/runtime definition, review SBOMs, signatures/attestations and scan results, update exact digests, and run configuration tests plus live inference checks. Internal mirrors must preserve artifact digests and runtime contracts. Credentials are required for DHI pulls; see [DHI usage](https://docs.docker.com/dhi/how-to/use/).
 
@@ -53,10 +53,31 @@ Official runtime definitions: [LiteLLM](https://github.com/docker-hardened-image
 
 MinIO 说明：社区上游 `minio/minio` 和 `minio/mc` 均已归档（`archived`），README 写明不再维护；实际镜像由活跃的 Chainguard 分支 `chainguard-forks/minio` 构建，后续安全修复依赖 Chainguard。许可证为 AGPL-3.0，对外提供服务或分发前由主人确认合规。镜像内的 `mc` 版本为 `0.20250813.083541`（2025-08-13 旧源码，Go 1.27.5 编译），单独扫描有 5 项发现（见下文）。
 
+### 镜像签名与来源证明（2026-12-26）
+
+- 2026-12-26 用 Docker 官方公钥验证了 `images.lock.env` 中五个 `dhi.io` 锁定 digest 的索引签名（全部按锁定 index digest 验证，不按 tag）：LiteLLM `67285ff3…`、Langfuse `a1de48f9…`、Langfuse Worker `6d9b6789…`、Redis `d58a7f19…`、ClickHouse `53db7bb7…`，五个均通过且签名里的 digest 与锁定值一致。`linux/arm64` 与 `linux/amd64` 子清单由已签名的索引保护（子清单本身没有直接签名，由已签名的索引 digest 和挂在子清单上的证明保护）。
+- **边界**：该签名只证明镜像由 Docker 发布且没有被改动，**不代表镜像没有漏洞**。每次更换 digest 都要重新验证。
+- **PostgreSQL**：`docker.io/library/postgres:19.0-trixie@sha256:a3b48114…` 有 SBOM 和 SLSA 来源证明（内容对应 arm64 digest），但没有找到签名，不能做密码学验证。
+- **限制**：子清单本身没有直接签名（cosign 对子清单报 `no signatures found`），由已签名索引的 digest 和挂在子清单上的证明保护；Docker 的 `definitions` 仓库无法公开访问，构建记录无法独立核对；每个平台各 3 份漏洞类证明未写入公开透明日志，只能用官方公钥验证签名（Docker 文档说明部分证明可能不写入公开日志以保护客户信息）；SLSA 验证摘要由 Docker 签名，不是独立审核结论。
+- **可重复验证命令**：Docker 官方 DHI 验证文档见 <https://docs.docker.com/dhi/how-to/verify/>；公钥来自 <https://registry.scout.docker.com/keyring/dhi/latest.pub>，公钥 DER 的 SHA-256 指纹为 `118ba556dd52f4aec67018efd316c285c783cd3e54cc0f4527605715c643887c`（与 Docker GitHub keyring 的 `dhi-latest.pub`、`dhi-2.pub` 一致），可用 `openssl pkey -pubin -in dhi-latest.pub -outform DER | sha256sum`（macOS 用 `shasum -a 256`）核对。本次使用 cosign v3.1.7（2026-12-17 发布）；执行前按官方发布校验和核对二进制。cosign v3.1.7 需要 `--experimental-oci11` 才能检查该签名格式，该参数已被 cosign 标为将来弃用，升级 cosign 后按官方文档核对参数：
+
+  ```sh
+  cosign version
+  curl -fsSL https://registry.scout.docker.com/keyring/dhi/latest.pub -o dhi-latest.pub
+  for ref in \
+    dhi.io/litellm@sha256:67285ff3ec4d05ea660ab1205ec3ac481e3f106999378d490988bb996b75a7bc \
+    dhi.io/langfuse@sha256:a1de48f94d06ccddbffae9eee7c56e270d1a809b73aca077941ad6bf76a791f2 \
+    dhi.io/langfuse-worker@sha256:6d9b6789b537d743aedcc6ad0cb87e139e8a85016a2488201bf46dd0e31fdb9b \
+    dhi.io/redis@sha256:d58a7f191f272f9414fbc98ea5a24469159cffe8dd1582c59c3c509ae3270360 \
+    dhi.io/clickhouse-server@sha256:53db7bb73c653e6c9e927a8f150562750c05d97e738255908eca870f2f459b64; do
+    cosign verify --experimental-oci11 --key dhi-latest.pub "$ref"
+  done
+  ```
+
 ### 漏洞对比（旧 → 新）
 
 - 扫描环境与工具：2026-12-26，Docker 29.10.2，linux/arm64；Trivy 0.69.3；新漏洞库 Version 2，UpdatedAt `2026-12-26 01:21:17 UTC`；旧漏洞库 UpdatedAt `2026-12-25 13:08:08 UTC`。Python 包另查 OSV API 与 PyPI。扫描命令见本节末尾“Trivy 扫描命令与语言包/rootfs 补扫步骤”。
-- 数据状态：旧镜像基线（旧 LiteLLM 398、旧 PostgreSQL 511）已复核；2026-12-26 独立复测在 linux/arm64 上，用旧库得到 231/507/0，改用 2026-12-26 01:21:17 UTC 新库后为 **231/508/0**（LiteLLM 231 = 1/54/105/49/22，PostgreSQL 508 = 2/114/204/155/33，MinIO 系统包和 `minio` = 0，`mc` 另计 5 项；旧库为 LiteLLM 1/54/96/49/31、PostgreSQL 2/114/194/155/42）。严重和高危数量不变，仅 9 个 SQLite 漏洞由未知定为中危、PostgreSQL 新增 ICU 中危 CVE-2026-137326。MinIO 的 0 不含 `mc`（`mc` 另计 5 项）。linux/amd64 未扫描。DHI 镜像签名仍未验证（本机无 cosign、未安装 cosign、未读取登录凭据，对应上线前检查项 L-6 待完成）。
+- 数据状态：旧镜像基线（旧 LiteLLM 398、旧 PostgreSQL 511）已复核；2026-12-26 独立复测在 linux/arm64 上，用旧库得到 231/507/0，改用 2026-12-26 01:21:17 UTC 新库后为 **231/508/0**（LiteLLM 231 = 1/54/105/49/22，PostgreSQL 508 = 2/114/204/155/33，MinIO 系统包和 `minio` = 0，`mc` 另计 5 项；旧库为 LiteLLM 1/54/96/49/31、PostgreSQL 2/114/194/155/42）。严重和高危数量不变，仅 9 个 SQLite 漏洞由未知定为中危、PostgreSQL 新增 ICU 中危 CVE-2026-137326。MinIO 的 0 不含 `mc`（`mc` 另计 5 项）。linux/amd64 未扫描。DHI 五个锁定索引的签名已于 2026-12-26 验证通过，PostgreSQL 只有来源证明、未找到签名（详见上文“镜像签名与来源证明”）；上线前检查项 L-6 已完成。
 
 | 镜像 | 版本/digest（见上表完整值） | CRITICAL | HIGH | MEDIUM | LOW | UNKNOWN | 合计与构成 |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
@@ -199,7 +220,7 @@ trivy rootfs --scanners vuln --format json /tmp/minio-mc
 go version -m /tmp/minio-mc/usr/bin/mc
 ```
 
-2026-12-26 独立复测在 linux/arm64 完成：Compose 渲染（含 MinIO 服务）、`guardrails-check`、`kya-check`、`l3-check` 与全量 Python 单测通过；新库 Trivy 重扫为 231/508/0（不含 `mc`，`mc` 另计 5 项），旧库为 231/507/0，严重/高危数量不变。linux/amd64 未扫描或运行；DHI 签名仍未验证（本机无 cosign、未安装 cosign、未读取登录凭据，对应上线前检查项 L-6 待完成）；真实推理、缓存隔离、MCP/Moonshot/完整 Langfuse 全流程未重跑。1.110.0 数据迁移和回滚已按 [迁移与回滚 runbook](../../llmops/routing/litellm/MIGRATION-ROLLBACK.md) 在隔离环境演练（缩短 quiet window 到 180s 观察 210s，未等满默认 3600s，合成数据/本地 stub，未做开启开关的对照）；相关验证记录见 `deploy/compose/README.md` 的 Recorded validation 与迁移/回滚 runbook。
+2026-12-26 独立复测在 linux/arm64 完成：Compose 渲染（含 MinIO 服务）、`guardrails-check`、`kya-check`、`l3-check` 与全量 Python 单测通过；新库 Trivy 重扫为 231/508/0（不含 `mc`，`mc` 另计 5 项），旧库为 231/507/0，严重/高危数量不变。DHI 五个锁定索引的签名已于 2026-12-26 按锁定 digest 验证通过，arm64/amd64 子清单由已签名索引保护（子清单本身无直接签名）；该签名只证明镜像由 Docker 发布且未被改动，不代表没有漏洞；PostgreSQL 有 SBOM/SLSA 来源证明但未找到签名，不能做密码学验证；每次更换 digest 都要重新验证（命令见上文“镜像签名与来源证明”，L-6 已完成）。仍待验证：linux/amd64 未扫描或运行；鉴权/缓存/限流；真实推理、MCP/Moonshot/完整 Langfuse 全流程；候选镜像对比。1.110.0 数据迁移和回滚已按 [迁移与回滚 runbook](../../llmops/routing/litellm/MIGRATION-ROLLBACK.md) 在隔离环境演练（缩短 quiet window 到 180s 观察 210s，未等满默认 3600s，合成数据/本地 stub，未做开启开关的对照，限制见 runbook）；相关验证记录见 `deploy/compose/README.md` 的 Recorded validation 与迁移/回滚 runbook。
 
 ## Optional Moonshot connector
 
