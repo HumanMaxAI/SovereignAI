@@ -200,5 +200,16 @@ esac
                         self.assertEqual(versions[0], versions[1])
                         self.assertEqual(services["lf-db"]["volumes"][0]["target"], "/var/lib/postgresql")
                         self.assertEqual(services["langfuse"]["ports"][0]["host_ip"], "127.0.0.1")
+                        self.assertRegex(
+                            services["lf-minio"]["image"],
+                            r"^cgr[.]dev/chainguard/minio@sha256:[a-f0-9]{64}$",
+                        )
+                        lock = dict(
+                            line.split("=", 1)
+                            for line in (ROOT / "deploy/compose/images.lock.env").read_text().splitlines()
+                            if line and not line.startswith("#")
+                        )
+                        self.assertEqual(services["lf-minio"]["image"], lock["MINIO_IMAGE"])
+                        self.assertEqual(services["lf-minio"].get("pull_policy"), "missing")
                         for name in ("lf-clickhouse", "lf-db", "lf-redis", "lf-minio", "lf-worker"):
                             self.assertFalse(services[name].get("ports"))

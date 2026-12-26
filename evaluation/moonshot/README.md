@@ -89,4 +89,4 @@ curl -fsSL https://raw.githubusercontent.com/aiverify-foundation/moonshot-data/3
 
 该选项适用于数据集测试。请使用目标栈相同的 `LLMOPS_PROJECT_NAME` 和 `LLMOPS_ENV_FILE`。在 **Logs → Request Logs** 按输出的 `session_id` 找到本轮请求，点击详情查看 **LLM Judge Results**。分数来自 Moonshot 本地规则。请求成功与评分通过分开显示。答错或泄露计 0 分，答对或完整回复未检出目标词计 100 分。请求失败和无法判定的样本没有评分卡。
 
-此功能使用 LiteLLM 1.110.0 的内部 PostgreSQL 结构，在宿主机通过容器内 psql 写入 `LiteLLM_SpendLogs.metadata.eval_information`。只匹配同一请求 ID 与随机会话 ID，等待异步日志落库，跳过已有评分的批次。未传该选项时不写网关日志的评分字段。升级 LiteLLM 时需重新验证。开启时评测报告包含关联 ID，评分卡保留时间随网关日志保留策略。
+此功能使用 LiteLLM 1.110.0 的内部 PostgreSQL 结构，在宿主机通过容器内 psql 写入 `LiteLLM_SpendLogs.metadata.eval_information`。只匹配同一请求 ID 与随机会话 ID，等待异步日志落库，跳过已有评分的批次。未传该选项时不写网关日志的评分字段。升级 LiteLLM 时需重新验证；锁定镜像已于 2026-12-26 更新为 1.115.1，本写入路径尚未在该版本重跑。开启时评测报告包含关联 ID，评分卡保留时间随网关日志保留策略。

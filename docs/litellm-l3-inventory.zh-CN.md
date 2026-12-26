@@ -4,7 +4,7 @@
 
 ## 核对范围
 
-- [锁定镜像](../deploy/compose/images.lock.env)为 `dhi.io/litellm:1.110.0-debian13`。SovereignAI 的 enterprise 部署配置选择 vLLM，不代表获得 LiteLLM Enterprise 授权。
+- [锁定镜像](../deploy/compose/images.lock.env)现为 `dhi.io/litellm:1.115.1-debian13`（2026-12-26 更新）。以下源码复盘、行号与 MCP 实测基于 1.110.0，尚未在 1.115.1 上逐行复核或重跑 MCP 实测。SovereignAI 的 enterprise 部署配置选择 vLLM，不代表获得 LiteLLM Enterprise 授权。
 - 核对了 [PyPI 1.110.0 源码包](https://pypi.org/project/litellm/1.110.0/#files)及官方功能表。包内 LICENSE 将 enterprise/ 单独授权，其余内容按 MIT 许可。以下免费指无需购买 LiteLLM Enterprise，不包括外部服务、镜像供应或运维成本。限额免费不等于 MIT 授权。
 - [Compose](../deploy/compose/compose.yaml) 未显式传入企业许可。[网关配置](../llmops/routing/litellm/config.yaml)使用 YAML 路由、PostgreSQL、Redis 和缓存回调，关闭消息日志和提示词入库。仓库[已有验证记录](../deploy/compose/IMAGES.md)包含虚拟密钥。初次静态盘点后已在锁定镜像实测 MCP，详见文末。在线文档会更新，源码检查不能替代镜像验收。
 

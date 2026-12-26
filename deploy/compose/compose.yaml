@@ -72,6 +72,9 @@ services:
       EMBEDDING_CACHE_TTL: ${EMBEDDING_CACHE_TTL:-86400}
       REDIS_PASSWORD: ${REDIS_PASSWORD:?Run llmops/stack.sh init-db}
       DISABLE_SCHEMA_UPDATE: "true"
+      # DISABLE_SCHEMA_UPDATE only stops Prisma schema updates; the gateway
+      # otherwise runs destructive migrations after its quiet window.
+      LITELLM_DISABLE_DESTRUCTIVE_MIGRATIONS: "true"
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?Run llmops/stack.sh init}
       LITELLM_LOCAL_MODEL_COST_MAP: "True"
       LITELLM_TELEMETRY: "False"
@@ -361,9 +364,10 @@ services:
 
   lf-minio:
     <<: *lf-runtime
-    # DHI MinIO requires an ELS entitlement. Use upstream Langfuse’s selection.
-    pull_policy: always
-    image: cgr.dev/chainguard/minio:latest
+    # DHI MinIO requires an ELS entitlement. Chainguard publishes only rolling
+    # tags, so images.lock.env pins the multi-platform index digest.
+    pull_policy: missing
+    image: ${MINIO_IMAGE:?Load images.lock.env}
     environment:
       MINIO_ROOT_USER: langfuse
       MINIO_ROOT_PASSWORD: ${LF_S3:-}

@@ -61,7 +61,7 @@ Existing environment files from the database-free version can be upgraded with `
 
 `allow_requests_on_db_unavailable` remains false. The probe now requires connected database readiness and rejects database failures rather than treating them as authentication results. Already cached virtual-key decisions may remain usable during a database outage until LiteLLM's authentication cache expires.
 
-Image references come from [images.lock.env](images.lock.env). An approved internal mirror can be configured through image-variable overrides in the private environment file; preserve the same digests and runtime contracts.
+Image references come from [images.lock.env](images.lock.env), including the digest-pinned Chainguard MinIO image. An approved internal mirror can be configured through image-variable overrides in the private environment file; preserve the same digests and runtime contracts.
 
 ## Model catalogue
 
@@ -175,7 +175,7 @@ Check connectivity with `./llmops/stack.sh opc exec -T redis redis-cli -e ping`.
 
 Only LiteLLM publishes a loopback port. Inference has no host ports and uses an internal Docker network. `LLMOPS_ONLINE=1` adds a provisioning bridge to inference for downloads; remove it afterward. LiteLLM's gateway bridge also permits outbound traffic, so Compose networks are not a complete enterprise egress firewall. Container peers on a network and host administrators remain trusted.
 
-LiteLLM, Redis and inference run as UID/GID 65532; PostgreSQL and its initialization job use UID/GID 999. All workloads drop Linux capabilities and prohibit new privileges. Model/cache data uses named volumes. Telemetry is disabled through component settings; network isolation remains the stronger inference control. There is no required external model provider or cloud fallback.
+LiteLLM, Redis and inference run as UID/GID 65532; PostgreSQL and its initialization job use UID/GID 999. Core services drop Linux capabilities and prohibit new privileges; Langfuse and its backing services (`langfuse`, `lf-worker`, `lf-db`, `lf-redis`, `lf-clickhouse`, `lf-minio`) do not yet configure `cap_drop`, `no-new-privileges`, or `user` restrictions. Model/cache data uses named volumes. Telemetry is disabled through component settings; network isolation remains the stronger inference control. There is no required external model provider or cloud fallback.
 
 PostgreSQL is required and runs locally; no telemetry collector is required. Future required upper-layer services must also run as containers in the OPC profile. Stop workloads before consistent volume backups and protect Ollama's registry key material. Do not use `down --volumes` unless intentionally deleting models/data. A single machine remains one failure domain.
 
@@ -198,7 +198,7 @@ curl http://127.0.0.1:4000/key/generate \
 
 `postgres19-data` persists under the selected Compose project. PostgreSQL listens only on the internal `database` network; inference is not attached to it. The `postgres` administrator initializes a dedicated `litellm` role with no superuser, create-role, or create-database privilege. That role owns only the application database and can migrate its schema. The connection uses SCRAM password authentication over the isolated Docker bridge; enterprise installations needing transport encryption must add PostgreSQL TLS or use an approved TLS database endpoint.
 
-Startup order is PostgreSQL healthy → role initialization succeeds → LiteLLM migration succeeds → gateway starts. The role job explicitly connects using the bundled `psql`. Role initialization is idempotent and does not silently rotate existing passwords. The migration job uses the pinned gateway image with `--skip_server_startup`; serving instances set `DISABLE_SCHEMA_UPDATE=true`. After changing the LiteLLM image, explicitly rerun migrations before starting the new gateway:
+Startup order is PostgreSQL healthy → role initialization succeeds → LiteLLM migration succeeds → gateway starts. The role job explicitly connects using the bundled `psql`. Role initialization is idempotent and does not silently rotate existing passwords. The migration job uses the pinned gateway image with `--skip_server_startup`; serving instances set `DISABLE_SCHEMA_UPDATE=true` and `LITELLM_DISABLE_DESTRUCTIVE_MIGRATIONS=true`. `DISABLE_SCHEMA_UPDATE` only disables Prisma schema updates; LiteLLM 1.115.1 gateways can still automatically run destructive migrations after their quiet window unless `LITELLM_DISABLE_DESTRUCTIVE_MIGRATIONS=true` is set (already applied in `compose.yaml` and locked by `tests/test_llmops.py`). After changing the LiteLLM image, explicitly rerun migrations before starting the new gateway:
 
 ```sh
 ./llmops/stack.sh opc stop litellm
@@ -206,7 +206,7 @@ Startup order is PostgreSQL healthy → role initialization succeeds → LiteLLM
 ./llmops/stack.sh opc up -d --wait --wait-timeout 180
 ```
 
-Back up the database before migrations and verify version compatibility before rollback. Changing a PostgreSQL image major version is not an in-place data migration. Changing `.env` passwords does not update initialized PostgreSQL roles; rotate the role password and connection configuration together. Back up the stable `LITELLM_SALT_KEY` securely with credentials: changing it can make encrypted gateway data unreadable. Prompt/response storage in spend logs is explicitly disabled; usage metadata still needs an installation-specific retention policy.
+Back up the database before migrations and verify version compatibility before rollback. Rollback must restore the pre-upgrade backup into a fresh/clone database or volume; never point the 1.110.0 gateway at the migrated database. LiteLLM 1.110.0 is affected by critical advisories fixed in 1.115.1 (including `GHSA-pr9m-xfj5-j534` and `GHSA-6g5v-v6mm-qqfv`; Trivy image counts do not include these official advisories), so do not roll back to 1.110.0 for external service; if rollback is required, isolate the old gateway. See the [LiteLLM migration and rollback runbook](../../llmops/routing/litellm/MIGRATION-ROLLBACK.md) for the rehearsed procedure, backup/restore steps, and limitations. Changing a PostgreSQL image major version is not an in-place data migration. Changing `.env` passwords does not update initialized PostgreSQL roles; rotate the role password and connection configuration together. Back up the stable `LITELLM_SALT_KEY` securely with credentials: changing it can make encrypted gateway data unreadable. Prompt/response storage in spend logs is explicitly disabled; usage metadata still needs an installation-specific retention policy.
 
 Create a private logical backup without publishing a database port:
 
@@ -229,6 +229,39 @@ Replace `opc` with `enterprise` as needed. The smoke probe checks missing/invali
 If startup fails, check daemon availability, registry login, free RAM/VRAM, GPU toolkit/driver compatibility, and provisioned model artifacts. Use `config --quiet`, `ps`, and bounded logs before changing configuration.
 
 ## Recorded validation
+
+### 2026-12-26 image update validation
+
+On linux/arm64 the 2026-12-26 digest update (LiteLLM 1.115.1-debian13,
+PostgreSQL 19.0-trixie, and pinned Chainguard MinIO) passed Compose rendering
+including the MinIO service, `guardrails-check`, `kya-check`, `l3-check`, and
+the full Python unit suite; response caching was disabled for the runtime
+checks. A temporary MinIO container with a fresh isolated volume passed its
+`mc ready local` health check. The 2026-12-26 Trivy rescans on linux/arm64 gave
+231/508/0 with the 2026-12-26 01:21:17 UTC vulnerability database (231/507/0
+with the 2026-12-25 database; severity/high counts unchanged; MinIO's 0 excludes
+`mc`, which has 5 separately scanned findings). A synthetic backup, migration
+from 1.110.0, and restore-to-fresh-PostgreSQL rollback rehearsal was executed
+according to the
+[LiteLLM migration and rollback runbook](../../llmops/routing/litellm/MIGRATION-ROLLBACK.md);
+the destructive-migration switch was observed with the quiet window shortened
+to its 180s minimum and a 210s observation (not the default 3600s), using a
+local stub rather than external model inference. linux/amd64 was not scanned
+or run. On 2026-12-26 Docker's official public key verified the index
+signatures of the five locked DHI digests (LiteLLM, Langfuse, Langfuse Worker,
+Redis, ClickHouse) by locked index digest; the signature proves Docker
+published the image and it was not modified, not that it has no
+vulnerabilities, and each digest change requires re-verification. PostgreSQL
+has SBOM/SLSA provenance but no signature was found, so it cannot be
+cryptographically verified. DHI signature verification (L-6) is complete;
+remaining unverified items include linux/amd64 scan/run,
+authentication/cache/rate limiting, live inference/cache isolation, MCP,
+Moonshot, complete Langfuse, evaluation live flows, and candidate image
+comparison. See the
+[2026-12-26 image update and vulnerability audit summary](IMAGES.md#2026-12-26-镜像更新与漏洞对比审计摘要)
+in IMAGES.md for the full digest/severity comparison, unfixed-finding mitigations,
+signature and provenance details, DHI vendor-statement caveats, Trivy commands,
+and the language-package and `mc` scanning caveats.
 
 ### Initial inference-only baseline
 
@@ -298,12 +331,18 @@ Langfuse API for the corresponding generation, model and token count. The
 callback sends timing, status, opaque IDs, model name and token counts only.
 Errors omit exception details. Delivery is best effort without retry or durable
 buffering. Repeated provider response IDs share a trace. The callback uses OTLP/HTTP JSON and verifies results via Observations v2.
+The six Langfuse services (`langfuse`, `lf-worker`, `lf-db`, `lf-redis`,
+`lf-clickhouse`, `lf-minio`) currently do not configure `cap_drop`,
+`no-new-privileges`, or non-root `user` restrictions like the core services;
+keep them on internal networks and treat their hardening as a separate change.
 Run `docker login dhi.io` before the first pull. The Langfuse profile uses
 the same locked Redis and PostgreSQL images as the gateway, with dedicated
 storage. The PostgreSQL 19 volume is separate from previous PostgreSQL 18
 data. Migrate existing data via dump/restore before switching if needed.
-Update Web and Worker together in images.lock.env. Only MinIO tracks a
-floating tag because DHI MinIO requires a separate ELS entitlement.
+Update Web and Worker together in images.lock.env. MinIO uses Chainguard outside
+DHI (ELS required); because Chainguard publishes only rolling tags, its
+multi-platform index digest is pinned in images.lock.env and `lf-minio` pulls it
+only when missing. Update that digest deliberately as a separate change.
 Registry access is required. Back up before updates and check database major
 versions for migration requirements. Fresh lf-v4 volumes keep previous v3
 storage separate. Old traces are not migrated. The UI binds to loopback. It does not
