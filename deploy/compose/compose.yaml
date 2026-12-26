@@ -72,6 +72,9 @@ services:
       EMBEDDING_CACHE_TTL: ${EMBEDDING_CACHE_TTL:-86400}
       REDIS_PASSWORD: ${REDIS_PASSWORD:?Run llmops/stack.sh init-db}
       DISABLE_SCHEMA_UPDATE: "true"
+      # DISABLE_SCHEMA_UPDATE only stops Prisma schema updates; the gateway
+      # otherwise runs destructive migrations after its quiet window.
+      LITELLM_DISABLE_DESTRUCTIVE_MIGRATIONS: "true"
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?Run llmops/stack.sh init}
       LITELLM_LOCAL_MODEL_COST_MAP: "True"
       LITELLM_TELEMETRY: "False"

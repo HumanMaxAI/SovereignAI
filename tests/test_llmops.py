@@ -279,6 +279,7 @@ class ComposeContracts(unittest.TestCase):
                 self.assertEqual(migration["depends_on"]["postgres-init"]["condition"], "service_completed_successfully")
                 self.assertEqual(gateway["environment"]["DISABLE_SCHEMA_UPDATE"], "true")
                 self.assertEqual(migration["environment"]["DISABLE_SCHEMA_UPDATE"], "false")
+                self.assertEqual(gateway["environment"]["LITELLM_DISABLE_DESTRUCTIVE_MIGRATIONS"], "true")
                 self.assertEqual(gateway["environment"]["DATABASE_URL"], migration["environment"]["DATABASE_URL"])
                 self.assertIn("postgresql://litellm:", gateway["environment"]["DATABASE_URL"])
                 for secret in ("POSTGRES_PASSWORD", "LITELLM_DB_PASSWORD", "LITELLM_SALT_KEY", "REDIS_PASSWORD"):
