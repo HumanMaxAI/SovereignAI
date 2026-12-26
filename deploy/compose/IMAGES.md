@@ -15,10 +15,13 @@ All locked references are multi-platform OCI index digests, not single-platform 
 The optional Langfuse overlay shares the above Redis and PostgreSQL images.
 Web and Worker use DHI 4.101.0-debian13, ClickHouse uses DHI 26.11.25-debian13.
 Their index digests and the updated Redis digest come from the Docker Hub DHI
-catalog. Runtime acceptance is pending. MinIO uses Chainguard outside DHI (ELS
-required). Chainguard publishes only rolling `latest` and `latest-dev` tags for
-MinIO, so `images.lock.env` pins its multi-platform index digest and `lf-minio`
-uses `pull_policy: missing`.
+catalog. Langfuse runtime acceptance is pending. MinIO uses Chainguard outside
+DHI (ELS required). MinIO community upstream (`minio/minio` and `minio/mc`) is
+archived; this image is built from the Chainguard fork, so future fixes depend
+on Chainguard, and it is licensed under AGPL-3.0 (confirm compliance before
+external service or distribution). Chainguard publishes only rolling `latest`
+and `latest-dev` tags for MinIO, so `images.lock.env` pins its multi-platform
+index digest and `lf-minio` uses `pull_policy: missing`.
 
 Pinned index digests and their platform manifests for the updated images:
 
@@ -30,7 +33,7 @@ Pinned index digests and their platform manifests for the updated images:
 
 Historical verification: LiteLLM, Ollama, and PostgreSQL startup, CPU inference, database migrations, virtual keys, persistence across container recreation, and logical database backup/restore were verified on linux/arm64 through Docker Desktop on 2026-11-21. vLLM GPU execution remains unverified. Multi-platform image availability does not imply GPU acceleration on every host.
 
-The 2026-12-26 image update (LiteLLM 1.115.1-debian13, the refreshed PostgreSQL 19.0-trixie digest, and the pinned Chainguard MinIO digest) was checked on linux/arm64 through Compose rendering, `guardrails-check`, `kya-check`, `l3-check`, and a temporary MinIO container health check; linux/amd64 runtime execution was not re-run in this workspace. The updated LiteLLM image still bundles orjson 3.13.0 and the PostgreSQL image still includes libxml2 without upstream fixes as of that date; keep the gateway and database on trusted, isolated networks and update the digests again when fixes are available. See the audit summary below for the digest/severity comparison, unfixed findings, mitigations, and Trivy scanning caveats.
+The 2026-12-26 image update (LiteLLM 1.115.1-debian13, the refreshed PostgreSQL 19.0-trixie digest, and the pinned Chainguard MinIO digest) was independently checked on linux/arm64 through Compose rendering, `guardrails-check`, `kya-check`, `l3-check`, the full Python unit suite, and Trivy rescans; linux/amd64 was not scanned or run. The updated LiteLLM image still bundles residual orjson 3.13.0 and FastAPI loads it at startup, but LiteLLM 1.115.1 uses meteorjson 3.13.0 for request parsing and we found no image or repository code using `ORJSONResponse`; reachability is **speculated unreachable and not verified with real requests**. meteorjson 3.13.0 has 3 medium advisories without a fix. The PostgreSQL image still includes libxml2 without upstream fixes, and any account that can execute SQL can call XML functions. MinIO's Trivy 0 does not cover its `mc` binary, which has 5 separately scanned findings. DHI image signatures remain unverified (no cosign locally, login credentials not read). See the audit summary below and the [LiteLLM migration and rollback runbook](../../llmops/routing/litellm/MIGRATION-ROLLBACK.md).
 
 For updates, inspect the image manifests/runtime definition, review SBOMs, signatures/attestations and scan results, update exact digests, and run configuration tests plus live inference checks. Internal mirrors must preserve artifact digests and runtime contracts. Credentials are required for DHI pulls; see [DHI usage](https://docs.docker.com/dhi/how-to/use/).
 
@@ -38,7 +41,7 @@ Official runtime definitions: [LiteLLM](https://github.com/docker-hardened-image
 
 ## 2026-12-26 镜像更新与漏洞对比审计摘要
 
-本节记录 2026-12-26 基于 `main` `8b146276` 的镜像更新与漏洞评估，作为仓库内可审计摘要保留。镜像引用与 digest 以 `images.lock.env` 为准；详细交付与独立复测记录见 2026-12-26 交付报告。
+本节记录 2026-12-26 基于 `main` `8b146276` 的镜像更新与漏洞评估，作为仓库内可审计摘要保留。镜像引用与 digest 以 `images.lock.env` 为准；依据直接写在本节内。迁移与回滚步骤、演练结果和限制见 [LiteLLM 迁移与回滚 runbook](../../llmops/routing/litellm/MIGRATION-ROLLBACK.md)。
 
 ### 镜像更新对比
 
@@ -48,56 +51,82 @@ Official runtime definitions: [LiteLLM](https://github.com/docker-hardened-image
 | PostgreSQL | `docker.io/library/postgres:19.0-trixie@sha256:ffa9a6909478743bc0d0ad74a0540bba05b2986730665aa4ad8b092ec0422553` | `docker.io/library/postgres:19.0-trixie@sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8` | 多架构 OCI index；linux/amd64 manifest `sha256:d455254c50c665d80688ad9e17f061fcb1ce9c317a213ef8a3816022f10efd81`，linux/arm64 manifest `sha256:d6722b8662a98955c4eb365a393854d23568af3b2fc2d7ebfbbaaceddb013f12`（同一 tag 的新 rebuild）。DHI catalog 的 debian-13 postgres 当前仅有 15–18，无 19，因此继续使用 Docker Official Image。 |
 | MinIO | `cgr.dev/chainguard/minio:latest` + `pull_policy: always`（此前缓存 latest 为 `sha256:d55f7d1f66811a6c43e045dcbda56809e1d7517af3e873db801970799a4a30b1`，`RELEASE.2026-12-14`） | `MINIO_IMAGE=cgr.dev/chainguard/minio@sha256:c993248207127cc1e7d551822093bfc1c23b11b23fa27dea9b97544de95571b7` + `pull_policy: missing` | 多架构 OCI index；linux/amd64 manifest `sha256:5c811a8c8f15acb94880f795e5544b76ef25f83f091327d13be73709b016cf4f`，linux/arm64 manifest `sha256:57d7c649f5be16fb2d92662c03e1cb8143f12995cc33b78ef3e2361ed9b36f51`。Wolfi，`RELEASE.2026-12-21T00-09-29Z`，go1.27.5。Chainguard 仅发布 rolling `latest`/`latest-dev` 与签名 tag，无版本 tag，因此固定 index digest 并人工刷新。 |
 
+MinIO 说明：社区上游 `minio/minio` 和 `minio/mc` 均已归档（`archived`），README 写明不再维护；实际镜像由活跃的 Chainguard 分支 `chainguard-forks/minio` 构建，后续安全修复依赖 Chainguard。许可证为 AGPL-3.0，对外提供服务或分发前由主人确认合规。镜像内的 `mc` 版本为 `0.20250813.083541`（2025-08-13 旧源码，Go 1.27.5 编译），单独扫描有 5 项发现（见下文）。
+
 ### 漏洞对比（旧 → 新）
 
-- 扫描日期：2026-12-26（本地时间）；环境：Docker 29.10.2，linux/arm64；工具：Trivy 0.69.3；漏洞库 Version 2，UpdatedAt `2026-12-25 13:08:08 UTC`（DownloadedAt `2026-12-25 20:32:54 UTC`）；Python 包另查 OSV API 与 PyPI。扫描命令见本节末尾“Trivy 扫描命令与新 LiteLLM 语言包补扫步骤”。
-- 数据状态：旧镜像基线（旧 LiteLLM 398、旧 PostgreSQL 511）已独立复核；新镜像 231/507/0 计数与 MinIO 旧/新 0 计数目前只有开发自测数据，标注为**待独立复核**，复测时需按末尾步骤重新扫描并合并计数，不能据此写成已独立验证通过。
+- 扫描环境与工具：2026-12-26，Docker 29.10.2，linux/arm64；Trivy 0.69.3；新漏洞库 Version 2，UpdatedAt `2026-12-26 01:21:17 UTC`；旧漏洞库 UpdatedAt `2026-12-25 13:08:08 UTC`。Python 包另查 OSV API 与 PyPI。扫描命令见本节末尾“Trivy 扫描命令与语言包/rootfs 补扫步骤”。
+- 数据状态：旧镜像基线（旧 LiteLLM 398、旧 PostgreSQL 511）已复核；2026-12-26 独立复测在 linux/arm64 上，用旧库得到 231/507/0，改用 2026-12-26 01:21:17 UTC 新库后为 **231/508/0**（LiteLLM 231 = 1/54/105/49/22，PostgreSQL 508 = 2/114/204/155/33，MinIO 系统包和 `minio` = 0，`mc` 另计 5 项；旧库为 LiteLLM 1/54/96/49/31、PostgreSQL 2/114/194/155/42）。严重和高危数量不变，仅 9 个 SQLite 漏洞由未知定为中危、PostgreSQL 新增 ICU 中危 CVE-2026-137326。MinIO 的 0 不含 `mc`（`mc` 另计 5 项）。linux/amd64 未扫描。DHI 镜像签名仍未验证（本机无 cosign、未安装 cosign、未读取登录凭据，对应上线前检查项 L-6 待完成）。
 
 | 镜像 | 版本/digest（见上表完整值） | CRITICAL | HIGH | MEDIUM | LOW | UNKNOWN | 合计与构成 |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| LiteLLM 旧（基线已独立复核） | 1.110.0-debian13（`sha256:8bdd...`） | 1 | 121 | 154 | 91 | 31 | 398 = Debian 334 + Node 27 + Python 37 |
-| LiteLLM 新（开发自测，待独立复核） | 1.115.1-debian13（`sha256:6728...`） | 1 | 54 | 96 | 49 | 31 | 231 = Debian 200 + Node 26 + Python 5 |
-| PostgreSQL 旧（基线已独立复核） | 19.0-trixie（`sha256:ffa9...`） | 2 | 116 | 194 | 157 | 42 | 511 = Debian 445 + gosu 66 |
-| PostgreSQL 新（开发自测，待独立复核） | 19.0-trixie（`sha256:a3b4...`） | 2 | 114 | 194 | 155 | 42 | 507 = Debian 441 + gosu 66 |
-| MinIO 旧（开发自测，待独立复核） | 缓存 latest（`sha256:d55f...`，RELEASE.2026-12-14） | 0 | 0 | 0 | 0 | 0 | 0（Wolfi 27 个包） |
-| MinIO 新（开发自测，待独立复核） | 固定 digest（`sha256:c993...`，RELEASE.2026-12-21） | 0 | 0 | 0 | 0 | 0 | 0（image 模式 Wolfi 27 个包；另提取 `/usr/bin/minio` rootfs 解析 go1.27.5 为 0） |
+| LiteLLM 旧（基线已复核） | 1.110.0-debian13（`sha256:8bdd...`） | 1 | 121 | 154 | 91 | 31 | 398 = Debian 334 + Node 27 + Python 37 |
+| LiteLLM 新（2026-12-26 新库独立复测） | 1.115.1-debian13（`sha256:6728...`） | 1 | 54 | 105 | 49 | 22 | 231 = Debian 200 + Node 26 + Python 5 |
+| PostgreSQL 旧（基线已复核） | 19.0-trixie（`sha256:ffa9...`） | 2 | 116 | 194 | 157 | 42 | 511 = Debian 445 + gosu 66 |
+| PostgreSQL 新（2026-12-26 新库独立复测） | 19.0-trixie（`sha256:a3b4...`） | 2 | 114 | 204 | 155 | 33 | 508 = Debian 442 + gosu 66 |
+| MinIO 旧（独立复测，不含 `mc`） | 缓存 latest（`sha256:d55f...`，RELEASE.2026-12-14） | 0 | 0 | 0 | 0 | 0 | 0（Wolfi 27 个包） |
+| MinIO 新（独立复测，不含 `mc`） | 固定 digest（`sha256:c993...`，RELEASE.2026-12-21） | 0 | 0 | 0 | 0 | 0 | 0（image 模式 Wolfi 27 个包；另提取 `/usr/bin/minio` rootfs 解析 go1.27.5 为 0） |
+| MinIO `mc`（单独扫描） | `0.20250813.083541`，Go 1.27.5 | 0 | 2 | 2 | 0 | 1 | 5（见下文 `mc` 表） |
+
+旧库（2026-12-25 13:08:08 UTC）独立复测结果：LiteLLM 231 = 1/54/96/49/31，PostgreSQL 507 = 2/114/194/155/42，MinIO 0；严重/高危数量与编号均不变。PostgreSQL 新增的 ICU 中危 CVE-2026-137326 需要少见的 `x11-compound-text` 字符转换器，推测本项目碰不到。
 
 关键修复：
 
 - LiteLLM：openssl/libssl3t64 3.5.7-1~deb13u3 → 3.5.10-1~deb13u1；libc6 2.41-12+deb13u4 → u6；krb5 1.21.3-5+deb13u1 → u2；libzstd1 1.5.7+dfsg-1+deb13u0 → u1；pypdf 7.1.0 → 7.4.2（OSV 修复 7.2.0）；semver 3.1.2 → 3.2.2（OSV 修复 3.1.3）；filelock 4.2.12 → 4.7.0（OSV 修复 4.3.0）；minimatch 11.0.1 → 11.0.8（移除旧 HIGH/MEDIUM，新出现 LOW CVE-2026-141514，fixed 11.0.10）。
-- PostgreSQL：passwd/login.defs 1:4.17.4-2 → 1:4.17.5-0+deb13u1，修复 HIGH CVE-2026-150246 与 LOW CVE-2026-135901；libxml2 CRITICAL CVE-2026-6653、gosu CRITICAL CVE-2025-68121 + 29 HIGH 仍在。
-- MinIO：新旧均未发现漏洞（均为开发自测数据，待独立复核；Docker 恢复后补扫复核）；旧缓存 latest 为 RELEASE.2026-12-14，新固定 digest 为 RELEASE.2026-12-21。
+- PostgreSQL：passwd/login.defs 1:4.17.4-2 → 1:4.17.5-0+deb13u1，修复 HIGH CVE-2026-150246 与 LOW CVE-2026-135901；新增中危 ICU CVE-2026-137326；libxml2 CRITICAL CVE-2026-6653、gosu CRITICAL CVE-2025-68121 + 29 HIGH 仍在。
+- MinIO：系统包和 `minio` 新旧均未匹配到已知漏洞（新镜像的 0 不含 `mc`；`mc` 单独扫描 5 项，见下文）；旧缓存 latest 为 RELEASE.2026-12-14，新固定 digest 为 RELEASE.2026-12-21。上游与许可证说明见上文。
 
-### 无修复版/镜像内未修复 CRITICAL/HIGH 清单与缓解
+### LiteLLM 1.110.0 旧版公告与迁移/回滚风险
 
-以下依据 2026-12-26 的 Trivy 结果、OSV/PyPI 查询和安全评审第 2 节 M-2/L-7；完整清单可用下方 Trivy 命令重新生成。表中各项的“未验证”均指实际利用与项目内实际可达性未验证，不据此推断为安全。
+- 1.110.0 命中 31 条 LiteLLM 官方公告（2 条严重、13 条高危），包括 `GHSA-pr9m-xfj5-j534`（严重，不登录就能取得管理员权限）、`GHSA-6g5v-v6mm-qqfv`（严重，任意虚拟密钥可读到网关凭据）和 `GHSA-w3rf-r5cc-8jcg`（高危，任意虚拟密钥可变为管理员并执行容器命令）；1.115.1 已修复这些公告。1.115.1 唯一匹配的 `GHSA-mpqq-3cc5-fgh2` 是公告范围写法造成的误匹配，实际修复于 1.86.3。本项目启用数据库且未关闭花费日志，符合第一条和第三条的前提（可触达性为推测，未做攻击验证）。Trivy 镜像计数不含这些官方公告。升级是安全收益，不要回滚到 1.110.0 对外服务；必须回滚时先恢复升级前备份并隔离网关，步骤与风险见 [LiteLLM 迁移与回滚 runbook](../../llmops/routing/litellm/MIGRATION-ROLLBACK.md)。
+- 迁移与破坏性自动迁移：1.115.1 网关进程在稳定约一小时后会自动执行破坏性迁移，`DISABLE_SCHEMA_UPDATE=true` 只管 Prisma schema update，管不到它；`deploy/compose/compose.yaml` 已为网关设置 `LITELLM_DISABLE_DESTRUCTIVE_MIGRATIONS=true`（见 `tests/test_llmops.py` 渲染断言），`litellm-migrate` 仅执行显式迁移。Prisma 迁移目录从 233 个增至 286 个，另有 1 个破坏性 SQL（共 287 个迁移名）。2026-12-26 已在隔离环境按 runbook 完成“备份 → 停旧网关 → 迁移 → 新网关验证 → 恢复备份到全新 PostgreSQL 卷 → 旧版验证”演练：合成数据/虚拟密钥/用量记录完整，迁移后无现有表或核心列丢失，恢复后的数据与升级前快照一致；为观察自动迁移把 quiet window 缩短到最小 180s 并观察 210s，未执行破坏性迁移且 `LiteLLM_DestructiveMigration` 保持 0 行。演练未等满默认 3600s、未做开启开关的对照、未调用外部真实模型（仅本地 stub）、未验证 Redis/Langfuse/L3/GPU/amd64；并发现 1.110.0 升级后的旧库已存在 `LiteLLM_DailyTeamSpend_team_id_date_api_key_model_custom_ll_key` 索引且无 `dimensions_key`，在该直接升级路径上该破坏性 SQL 主要只会登记迁移记录，开关仍作为纵深防御保留。详见 runbook。
 
-无修复版（上游无已发布修复版）的 CRITICAL/HIGH 逐项如下：
+### 未修复/无修复版 CRITICAL/HIGH 及重点 MED 清单与缓解
+
+以下依据 2026-12-26 Trivy 新库结果、DHI 官方 `docker-hardened-images/advisories` 厂商声明（对应镜像内的确切包版本，未逐二进制比对）、OSV/PyPI 查询与源码检查整理；完整清单可用下方 Trivy 命令重新生成。表中“未验证”均指实际利用和项目内实际可达性未验证，不据此推断安全。
+
+**LiteLLM 镜像（DHI 厂商声明）**：LiteLLM 镜像中的 22 个 Debian 包高危 CVE，DHI 官方声明 **18 个已修、2 个不受影响，仅 `CVE-2026-54369` 和 `CVE-2026-16742` 仍受影响**。这是厂商声明（对应镜像内确切包版本），未逐二进制比对。PostgreSQL 镜像的 Debian 包没有这些 DHI 补丁，仍是 Trivy 报告状态，见下表。
 
 | 编号（严重级别） | 所在组件（镜像） | 本项目可达性及依据 | 现有缓解措施 |
 | --- | --- | --- | --- |
-| CVE-2026-120506 CRITICAL；CVE-2026-111182、CVE-2026-111186 HIGH；另 MED CVE-2026-111189 | orjson 3.13.0（LiteLLM，Python 包） | 实际利用**未验证**，项目内实际可达性**未验证**；代码路径依据：安全评审 M-2 指出网关用 orjson 解析请求体，持网关密钥或触达相应序列化路径者可能触达 | compose 仅绑定 `127.0.0.1:4000`、只对可信调用方开放、使用受限虚拟密钥、限制请求大小与速率、保持网关网络隔离；监控 DHI catalog/PyPI/OSV，修复版发布后更新 `LITELLM_IMAGE` digest。1.115.1 尚未消除 M-2（OSV 影响 3.10.6–3.13.0，PyPI 最新仍为 3.13.0，仅有 git 修复提交） |
-| CVE-2026-6653 CRITICAL；CVE-2026-74860、CVE-2026-86138、CVE-2026-86140、CVE-2026-86142、CVE-2026-86143、CVE-2026-86144 HIGH | libxml2 2.12.7+dfsg+really2.9.14-2.1+deb13u3（PostgreSQL） | 实际利用**未验证**，项目内是否使用 XML/XPATH 及实际可达性**未验证**；功能面依据：仅在使用 XML/XPATH 等 PostgreSQL XML 功能或可执行任意 SQL 时可达；当前 DB 仅在 internal `database` 网络、无宿主端口，LiteLLM 以非 superuser 的 `litellm` 角色连接 | 限制 DB 访问面与角色权限、不要把不可信 XML 送入 SQL、关注 Debian/libxml2 修复并随官方镜像 digest 更新；更强隔离需另行评估裁剪/禁用 XML 支持 |
-| CVE-2026-119373、CVE-2026-119374、CVE-2026-119379、CVE-2026-119586、CVE-2026-154739、CVE-2026-154740 HIGH | libsqlite3-0 3.46.1-7+deb13u2（LiteLLM 3.46.1-7+deb13u2+dhi10、PostgreSQL 3.46.1-7+deb13u2） | **未验证**（未定位本项目请求路径直接使用该库，不据此推断安全） | 无针对性修复；依靠容器最小权限、`cap_drop: [ALL]`、无宿主端口与网络隔离，等待上游基础镜像更新 |
-| CVE-2026-113351、CVE-2026-115506、CVE-2026-117610、CVE-2026-118370、CVE-2026-137992 HIGH | libexpat1 2.9.0-1~deb13u1+dhi6（LiteLLM） | **未验证**（基础 XML 解析库，未定位本项目直接调用路径，不据此推断安全） | 无针对性修复；依靠最小权限与网络隔离，随 DHI 镜像更新 |
-| CVE-2026-76642、CVE-2026-78408、CVE-2026-78409、CVE-2026-78410 HIGH | libuuid1 2.41.5-0+deb13u1+dhi5（LiteLLM）；util-linux 组 1:2.41.5-0+deb13u1（PostgreSQL：bsdutils/libblkid1/liblastlog2-2/libmount1/libsmartcols1/libuuid1/login/mount/util-linux） | **未验证** | 无针对性修复；依靠最小权限与网络隔离，随上游镜像更新 |
-| CVE-2026-137717、CVE-2026-144713、CVE-2026-144715 HIGH | krb5（LiteLLM libgssapi-krb5-2/libk5crypto3/libkrb5-3/libkrb5support0 1.21.3-5+deb13u2+dhi3；PostgreSQL 同版本组） | **未验证** | 无针对性修复；依靠最小权限与网络隔离，随上游镜像更新 |
-| CVE-2026-54369 HIGH | libacl1（LiteLLM 2.3.2-2+deb13u0+dhi2；PostgreSQL 2.3.2-2+b1） | **未验证** | 无针对性修复；依靠最小权限与网络隔离，随上游镜像更新 |
-| CVE-2026-146838 HIGH | libc6 组（LiteLLM 2.41-12+deb13u6+dhi3；PostgreSQL libc6/libc-bin/libc-l10n/locales 2.41-12+deb13u6） | **未验证** | 无针对性修复；依靠最小权限与网络隔离，随上游镜像更新 |
-| CVE-2025-69720 HIGH | ncurses/tinfo（LiteLLM libncursesw6/libtinfo6 6.5+20250216-2+deb13u0+dhi6；PostgreSQL ncurses-base/ncurses-bin/libncursesw6/libtinfo6 6.5+20250216-2） | **未验证** | 无针对性修复；依靠最小权限与网络隔离，随上游镜像更新 |
-| CVE-2026-16742 HIGH | systemd 组（LiteLLM libsystemd0 257.13-1~deb13u1+dhi3；PostgreSQL systemd/libsystemd0/libsystemd-shared/libudev1 257.13-1~deb13u1） | **未验证** | 无针对性修复；依靠最小权限与网络隔离，随上游镜像更新 |
-| CVE-2026-24882 HIGH | gnupg 组（PostgreSQL dirmngr/gnupg/gnupg-l10n/gpg/gpg-agent/gpgconf/gpgsm 2.4.7-21+deb13u1+b5 等） | **未验证**（容器运行时未见调用 gpg 的部署配置，不据此推断安全） | 无针对性修复；依靠最小权限与网络隔离，随上游镜像更新 |
-| CVE-2026-91094 HIGH | dpkg 1.22.22（PostgreSQL） | **未验证** | 无针对性修复；依靠最小权限与网络隔离，随上游镜像更新 |
-| CVE-2026-9538 HIGH | perl 组（PostgreSQL libperl5.40/perl/perl-base/perl-modules-5.40 5.40.1-6+deb13u1） | **未验证** | 无针对性修复；依靠最小权限与网络隔离，随上游镜像更新 |
-| CVE-2026-127109 HIGH | promzard 3.0.1（LiteLLM，Node 包） | **未验证**；按部署配置属镜像内 npm/工具链，未见网关请求主路径直接调用，不据此推断安全 | 无针对性修复；保持运行时最小权限与网络隔离，随 DHI 镜像更新 |
+| CVE-2026-120506 CRITICAL；CVE-2026-111182、CVE-2026-111186 HIGH；另 MED CVE-2026-111189 | orjson 3.13.0（LiteLLM，Python 包） | **推测不可触达，未用真实请求验证**。1.115.1 依赖声明为 `meteorjson>=3.13.0`，源码请求解析使用 meteorjson（`http_parsing_utils.py:10`），源码 0 处导入 orjson；但 FastAPI 启动时会加载 orjson（独立实测导入 `litellm.proxy.proxy_server` 后 orjson 与 meteorjson 均已加载，来源 `fastapi/responses.py:34`）。只有 `ORJSONResponse.render()` 会调用 orjson；镜像内 100 条顶层路由及本仓库均未发现使用 `ORJSONResponse` 的代码（本仓库新增守护测试禁止 `ORJSONResponse`/直接 `orjson` 引用）。实际利用未验证；未发现已安装包声明依赖 orjson，但有 57 个包元数据为空或未查到 | 网关只绑定 `127.0.0.1:4000`、只对可信调用方开放、使用受限虚拟密钥并保持网关网络隔离；默认不设全局请求配额或请求大小限制，速率需逐密钥配置。监控 DHI catalog/PyPI/OSV，修复版发布后更新 `LITELLM_IMAGE` digest；不要在仓库或镜像配置中使用 `ORJSONResponse` 或 orjson |
+| GHSA-qqhf-38q8-r27p、GHSA-qrww-563p-hxwh、GHSA-42ff-wvjr-wm4m（均为 MED） | meteorjson 3.13.0（LiteLLM，Python 包） | 三条中危公告尚无修复版。需要特殊 Python 对象，普通 JSON 请求不能直接构造（推测）；实际利用未验证。它是 Trail of Bits 的临时替代项目，维护承诺至 2027-05-31；持续监控 | 保持网关 loopback/可信调用方/网络隔离；监控 PyPI/OSV/DHI，修复版发布后更新 `LITELLM_IMAGE` digest |
+| CVE-2026-6653 CRITICAL；CVE-2026-74860、CVE-2026-86138、CVE-2026-86140、CVE-2026-86142、CVE-2026-86143、CVE-2026-86144 HIGH | libxml2 2.12.7+dfsg+really2.9.14-2.1+deb13u3（PostgreSQL） | **有条件可触达**；漏洞本身未做触发测试。任何能执行 SQL 的账号都可能触发，普通非超级用户实测可调用 `xmlparse`、`xpath` 等 XML 函数，**非超级用户不能阻止**；86142 需要 XPointer，86144 需 XInclude、74860 需 Python 绑定（推测不可触达）。主库只在 internal `database` 网络、无宿主端口，应用账号非超级用户，触达条件较高但不能算不可触达；`lf-db` 使用数据库超级用户 `langfuse` 且容器没有降权限制，风险更高 | 限制 DB 访问面、不要将不可信 XML 送入 SQL；关注 Debian/libxml2 修复并随官方镜像 digest 更新，更强隔离需另行评估裁剪/禁用 XML 支持；`lf-db` 需后续单独加固 Langfuse 后端 |
+| CVE-2026-119373、CVE-2026-119374、CVE-2026-119379、CVE-2026-119586、CVE-2026-154739、CVE-2026-154740 HIGH | libsqlite3-0 / sqlite3 3.46.1-7+deb13u2（LiteLLM 3.46.1-7+deb13u2+dhi10、PostgreSQL 3.46.1-7+deb13u2） | LiteLLM 镜像：DHI 声明 5 个已修（119373、119374、119379、154739、154740）、1 个不受影响（119586）。L3 任务服务使用 SQLite（`control-plane/tasks/store.py` 直接使用 `sqlite3`），但只执行固定的参数化语句，不使用 FTS5、session 或 `.recover`；相关 DHI 声明已修或不受影响。PostgreSQL 镜像的 Debian 包未打补丁，但 PostgreSQL 不用 SQLite 存数据（不可触达，推测）；实际利用未验证 | LiteLLM 侧随 DHI 镜像更新；PostgreSQL 侧保持主库最小权限与网络隔离（主库已配置 `cap_drop`/`no-new-privileges`，Langfuse 后端尚未配置），等待上游镜像更新 |
+| CVE-2026-113351、CVE-2026-115506、CVE-2026-117610、CVE-2026-118370、CVE-2026-137992 HIGH | libexpat1 2.9.0-1~deb13u1+dhi6（LiteLLM） | LiteLLM 有少量 XML 解析；DHI 声明 5 个 expat 高危均已修复（厂商声明，未逐二进制比对） | 随 DHI 镜像更新并保持网络隔离 |
+| CVE-2026-76642、CVE-2026-78408、CVE-2026-78409、CVE-2026-78410 HIGH | libuuid1 2.41.5-0+deb13u1+dhi5（LiteLLM）；util-linux 组（PostgreSQL） | LiteLLM 镜像只有 `libuuid1`，不含挂载工具；DHI 声明 76642、78408、78410 已修，78409 不受影响。PostgreSQL 镜像未打补丁；主库非 root、`cap_drop`/`no-new-privileges` 有效，推测不可触达；`lf-db` 缺少 `cap_drop`/`no-new-privileges` | DHI 侧已修；PostgreSQL 随官方镜像重建更新，主库保持容器限制；Langfuse 后端加固另行单独处理 |
+| CVE-2026-137717、CVE-2026-144713、CVE-2026-144715 HIGH | krb5 组（LiteLLM DHI +dhi3；PostgreSQL 同版本组） | LiteLLM：DHI 声明均已修。PostgreSQL：未打补丁，但使用密码认证（`compose.yaml:170`），不运行 KDC/kadmind，不可触达 | 随上游镜像更新，保持网络隔离 |
+| CVE-2026-146838 HIGH | libc6 组（LiteLLM 2.41-12+deb13u6+dhi3；PostgreSQL 同版本组） | LiteLLM：DHI 声明已修。PostgreSQL：未打补丁，需要少见字符集转换，且 PostgreSQL 有自己的编码转换表，推测不可触达 | 随上游镜像更新，保持网络隔离 |
+| CVE-2025-69720 HIGH | ncurses/tinfo（LiteLLM +dhi6；PostgreSQL 同版本组） | LiteLLM：DHI 声明已修。PostgreSQL：未打补丁，只涉及 `infocmp` 工具，不可触达 | 随上游镜像更新，保持网络隔离 |
+| CVE-2026-54369 HIGH | libacl1（LiteLLM 2.3.2-2+deb13u0+dhi2；PostgreSQL 2.3.2-2+b1） | LiteLLM：DHI 声明仍受影响；需要高权限程序处理攻击者路径，网关非 root 且禁止提权，推测不可触达。PostgreSQL 未打补丁；主库非 root、无 capabilities、禁止提权，`lf-db` 缺少后两项 | 等待 DHI 与官方镜像更新；主库保持容器限制，Langfuse 后端加固另行单独处理 |
+| CVE-2026-16742 HIGH | systemd/libsystemd0 组（LiteLLM +dhi3；PostgreSQL 同版本组） | LiteLLM：DHI 声明仍受影响；需要运行 `systemd-homed`，不可触达。PostgreSQL 未打补丁，同样不运行对应服务 | 等待 DHI 与官方镜像更新，保持网络隔离 |
+| tar 7.5.21（18 HIGH，另 1 MED）及 promzard、http-cache-semantics | LiteLLM，Node/npm 工具链 | 这些包位于 `nodejs_wheel/lib/node_modules/npm/` 自带目录，网关源码没有调用 npm；禁止在运行容器内执行 npm。tar：`CVE-2026-140118` 等 18 个 HIGH（140118 在 DHI 仍受影响；140239 已有内置防护；其余 16 个未逐一查 DHI 状态）；promzard 3.0.1（`CVE-2026-127109`，仍受影响）；http-cache-semantics 4.2.0（`CVE-2026-93750`，仍受影响）。实际利用未验证 | 不要在该容器里运行 npm，保持最小权限与网络隔离，随 DHI 镜像更新（tar 上游修复 8.0.2、http-cache-semantics 4.3.0，promzard 暂无修复版） |
+| CVE-2026-24882、CVE-2026-91094、CVE-2026-9538 HIGH | gnupg 组、dpkg 1.22.22、perl 组（PostgreSQL） | 不可触达：需要运行 `tpm2daemon` 或在容器里解开恶意源码包/tar 包 | 随官方镜像更新，保持最小权限与网络隔离 |
+| CVE-2026-137940 MED | Pillow 13.0.0（LiteLLM，OSV 无修复版） | 该漏洞仅涉及 `ImageMath`，LiteLLM 未使用；但 Ollama 图片请求会调用 Pillow 的其他功能（`llms/ollama/common_utils.py:100`），所以“未启用图片处理”不能当作防护。项目内实际可达性未验证 | 修复前不要向网关开放不可信图片/多模态输入；随 DHI 镜像更新 |
 
-镜像内未修复但上游已有修复版（仍按未验证可达性处理）：
+上述依赖容器最小权限、`cap_drop: [ALL]` 与 `no-new-privileges` 的缓解只适用于网关和主库等已配置的服务，**不适用于 Langfuse 及其后端**。当前 `deploy/compose/compose.yaml:26-29`、`:301-376` 中的六个 Langfuse 相关服务（`langfuse`、`lf-worker`、`lf-db`、`lf-redis`、`lf-clickhouse`、`lf-minio`）没有 `cap_drop`、`no-new-privileges` 或 `user` 限制；真正加固属于后续单独修改（L-2），本分支不改这些服务配置。
 
-- **PostgreSQL gosu 1.20（Go 1.24.6 stdlib）**：CVE-2025-68121 CRITICAL + 29 HIGH（Trivy 显示 Go 1.24.11–1.24.13、1.25.x、1.26.x 等有修复版本；29 HIGH 的完整 CVE 编号未验证，待按下方 Trivy 命令重扫确认），Docker Official Image 尚未重建 gosu（gosu 二进制版本为 1.20；Go 1.24.6 是 Trivy 报告 stdlib 的版本）。实际利用和项目内实际可达性**未验证**；部署依据：gosu 仅用于容器入口阶段降权。现有缓解：保持 `cap_drop: [ALL]`、`no-new-privileges` 与最小挂载，等待官方镜像重建后更新 `POSTGRES_IMAGE` digest。
-- **LiteLLM Node/工具链**：tar 7.5.21（18 HIGH + 1 MED，记录中确认 CVE-2026-140118 等；完整 CVE 编号未验证，待按下方 Trivy 命令重扫确认；上游可修 7.5.24/8.0.x）、http-cache-semantics 4.2.0（HIGH CVE-2026-93750，上游修 4.3.0）、glob 14.0.2（2 MED：CVE-2026-137196、CVE-2026-144291）、postcss-selector-parser 7.1.6（MED：CVE-2026-144684）、semver 7.8.4（MED：CVE-2026-137201）、minimatch 11.0.8（LOW CVE-2026-141514，fixed 11.0.10）。实际利用和项目内实际可达性**未验证**；部署依据：属镜像内 npm/工具链，未见网关请求主路径直接调用，不据此推断为安全。现有缓解：保持最小权限与网络隔离，随 DHI 镜像更新处理。
-- **另有 MED 无修复版项**：pillow 13.0.0 CVE-2026-137940（LiteLLM，OSV 无修复版）。当前 OPC/enterprise 路由配置未启用图片/PDF 处理（配置依据），但项目内实际可达性**未验证**，不推断为安全。修复前不要向网关开放不可信图片/多模态输入；随 DHI 镜像更新处理。
+#### PostgreSQL gosu 1.20（Go 1.24.6 stdlib）
 
-### Trivy 扫描命令与新 LiteLLM 语言包补扫步骤
+`CVE-2025-68121` CRITICAL + 29 个 HIGH（CVE-2025-61726、CVE-2025-61729；CVE-2026-25679、27145、32280、32281、32283、33811、33814、33818、39820、39821、39822、39836、42499、42504、56853、56858、56859、56860、56862、78667、78669、97031、97044、97048、97049、97053、111943）。Trivy 显示 Go 1.24.11–1.24.13、1.25.x、1.26.x 等有修复版本；Docker Official Image 尚未重建 gosu（gosu 二进制版本 1.20；Go 1.24.6 是 Trivy 报告 stdlib 的版本）。实际利用未验证：gosu 只切换用户并执行程序，不使用受影响的网络和 TLS 功能，**不可触达**。实测主库以 uid 999 启动（`compose.yaml:165`），**不执行 gosu**；`lf-db` 以 root 启动时执行一次 gosu，1 号进程最终 uid 999、CapEff=0，但 CapBnd 为 Docker 默认值、NoNewPrivs=0，`docker exec` 进入为 root；`langfuse` 是数据库超级用户。现有缓解：主库的 `cap_drop: [ALL]`、`no-new-privileges` 与最小挂载有效；`lf-db` 暂无这些限制，Langfuse 后端加固另行单独处理。等待官方镜像重建后更新 `POSTGRES_IMAGE` digest。
+
+### MinIO 与 `mc`
+
+- MinIO 社区上游 `minio/minio` 与 `minio/mc` 已归档，不再维护；当前镜像来自 Chainguard 分支 `chainguard-forks/minio`，后续修复依赖 Chainguard；许可证为 AGPL-3.0，对外提供服务或分发前由主人确认合规。
+- Trivy 对 MinIO 镜像（系统包和提取的 `/usr/bin/minio`，Go 1.27.5）未匹配到已知漏洞，计数为 0；扫描器可能匹配不到 MinIO 原项目的公告，不能据此认为没有漏洞。
+- 镜像内 `/usr/bin/mc` 版本 `0.20250813.083541`（源码提交 `7394ce0dd2a8…`，提交时间 2025-08-13，Go 1.27.5 编译；构建信息标有 `vcs.modified=true`），原扫描漏掉了该文件；单独扫描得到 5 项（2 高、2 中、1 未知），旧漏洞库结果相同：
+
+| 编号 | 级别 | 依赖 | 修复版本 | 本项目触达 |
+| --- | --- | --- | --- | --- |
+| CVE-2026-78661 | 高 | `golang.org/x/net` 0.60.0 | 0.62.0 | 不可触达（推测）：要解析恶意 HTML |
+| CVE-2026-97044 | 高 | `golang.org/x/net` 0.60.0 | 0.64.0 | 不可触达（推测）：要处理恶意长域名，健康检查只连本机 |
+| CVE-2026-97045 | 中 | `golang.org/x/net` 0.60.0 | 0.62.0 | 不可触达（推测）：HTML 处理 |
+| CVE-2026-97047 | 中 | `golang.org/x/net` 0.60.0 | 0.64.0 | 需要连接恶意服务端 |
+| GO-2026-5932 | 未知 | `golang.org/x/crypto` 0.57.0 | 0.58.1 开发版 | 未确认 `mc` 是否调用这个旧 OpenPGP 包 |
+
+本仓库只在 `compose.yaml:374` 使用 `mc ready local` 做本机健康检查，`mc` 不在网关请求路径中；**不要用 `mc` 连接不可信地址**。
+
+### Trivy 扫描命令与语言包/rootfs 补扫步骤
 
 先更新漏洞库，再按 digest 扫描（基线对比时对旧 lock digest 各扫一次；示例为三个更新后的镜像）：
 
@@ -108,7 +137,7 @@ trivy image --scanners vuln --format json docker.io/library/postgres@sha256:a3b4
 trivy image --scanners vuln --format json cgr.dev/chainguard/minio@sha256:c993248207127cc1e7d551822093bfc1c23b11b23fa27dea9b97544de95571b7 > /tmp/minio-image.json
 ```
 
-**注意点（新 LiteLLM 1.115.1 语言包漏扫）**：新镜像的 Python/Node 文件归属 Debian 包 `litellm=1.115.1-0`（`/var/lib/dpkg/info/litellm.list` 含 orjson、node_modules 等）。Trivy 0.69.3 的 `image` 模式会跳过被 OS 包拥有的语言文件，输出 `Number of language-specific files num=0`，只报告 Debian 200 项。必须额外提取 `/usr/lib/litellm/lib/python3.13/site-packages` 中的 `.dist-info/METADATA` 与 `node_modules/package.json`，运行 `trivy rootfs`：开发实测得到 Python 5（orjson 4 + pillow 1）与 Node 26，再与 Debian 200 合并为 231；该语言包漏扫结果与计数均为开发自测数据，待独立复核。仅运行 `trivy image` 会漏报新镜像的 orjson 严重漏洞。
+**注意点（LiteLLM 1.115.1 语言包漏扫）**：新镜像的 Python/Node 文件归属 Debian 包 `litellm=1.115.1-0`（`/var/lib/dpkg/info/litellm.list` 含 orjson、node_modules 等）。Trivy 0.69.3 的 `image` 模式会跳过被 OS 包拥有的语言文件，输出 `Number of language-specific files num=0`，只报告 Debian 200 项。必须额外提取 `/usr/lib/litellm/lib/python3.13/site-packages` 中的 `.dist-info/METADATA` 与 `node_modules/package.json`，运行 `trivy rootfs`：独立复测得到 Python 5（orjson 4 + pillow 1）与 Node 26，再与 Debian 200 合并为 231（新库 `2026-12-26 01:21:17 UTC` 下严重级别为 1/54/105/49/22；旧库为 1/54/96/49/31）。仅运行 `trivy image` 会漏报新镜像的 orjson 严重漏洞。
 
 重新验证步骤（最小复核命令示意；使用临时目录并在结束后清理）：
 
@@ -133,7 +162,7 @@ out.close()
 trivy rootfs --scanners vuln --format json /tmp/litellm-lang > /tmp/litellm-lang.json
 ```
 
-合并计数前先确认 `trivy image` JSON 中没有 `python-pkg`/`node-pkg` target；若 Trivy 升级后已包含，应按包名+漏洞 ID 去重而不是直接相加。合并思路示例（开发自测应得到 LiteLLM 新镜像 231 项：CRITICAL 1 / HIGH 54 / MEDIUM 96 / LOW 49 / UNKNOWN 31；待独立复核）：
+合并计数前先确认 `trivy image` JSON 中没有 `python-pkg`/`node-pkg` target；若 Trivy 升级后已包含，应按包名+漏洞 ID 去重而不是直接相加。合并思路示例（新库独立复测得到 LiteLLM 新镜像 231 项：CRITICAL 1 / HIGH 54 / MEDIUM 105 / LOW 49 / UNKNOWN 22；旧库为 96/31 的中危/未知分布）：
 
 ```sh
 python3 - <<'PY'
@@ -159,7 +188,18 @@ docker run --rm --network none --read-only --entrypoint /bin/sh \
 trivy rootfs --scanners vuln --format json /tmp/minio-bin
 ```
 
-开发实测环境为 linux/arm64，未在 linux/amd64 运行；未重跑完整 OPC/enterprise 栈、真实推理、Langfuse/MCP/Moonshot/Lens 实测。Docker 依赖项的独立复测等待环境恢复后补跑；详细交付与独立复测记录见 2026-12-26 交付报告。
+`mc` 不在 `trivy image` 的结果中，单独按下面步骤提取扫描（不运行 `mc`，结束后清理临时目录和容器）：
+
+```sh
+mkdir -p /tmp/minio-mc/usr/bin
+mc_container=$(docker create cgr.dev/chainguard/minio@sha256:c993248207127cc1e7d551822093bfc1c23b11b23fa27dea9b97544de95571b7)
+docker cp "$mc_container:/usr/bin/mc" /tmp/minio-mc/usr/bin/mc
+docker rm "$mc_container" >/dev/null
+trivy rootfs --scanners vuln --format json /tmp/minio-mc
+go version -m /tmp/minio-mc/usr/bin/mc
+```
+
+2026-12-26 独立复测在 linux/arm64 完成：Compose 渲染（含 MinIO 服务）、`guardrails-check`、`kya-check`、`l3-check` 与全量 Python 单测通过；新库 Trivy 重扫为 231/508/0（不含 `mc`，`mc` 另计 5 项），旧库为 231/507/0，严重/高危数量不变。linux/amd64 未扫描或运行；DHI 签名仍未验证（本机无 cosign、未安装 cosign、未读取登录凭据，对应上线前检查项 L-6 待完成）；真实推理、缓存隔离、MCP/Moonshot/完整 Langfuse 全流程未重跑。1.110.0 数据迁移和回滚已按 [迁移与回滚 runbook](../../llmops/routing/litellm/MIGRATION-ROLLBACK.md) 在隔离环境演练（缩短 quiet window 到 180s 观察 210s，未等满默认 3600s，合成数据/本地 stub，未做开启开关的对照）；相关验证记录见 `deploy/compose/README.md` 的 Recorded validation 与迁移/回滚 runbook。
 
 ## Optional Moonshot connector
 

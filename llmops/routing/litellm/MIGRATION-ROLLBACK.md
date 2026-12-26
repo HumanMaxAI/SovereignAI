@@ -47,8 +47,7 @@ version is a separate export/import procedure (`docs/postgresql-19.md`).
 ## Source verification for `LITELLM_DISABLE_DESTRUCTIVE_MIGRATIONS`
 
 The following was read directly from the pinned LiteLLM images (read-only
-`/opt/litellm/bin/python` inside `docker run --rm --network none --read-only`),
-and is reproduced in `evidence/source-excerpts/` of the security review:
+`/opt/litellm/bin/python` inside `docker run --rm --network none --read-only`):
 
 - `litellm/proxy/db/destructive_migrations.py:45` defines
   `DEFAULT_QUIET_SECONDS = 3600`.
@@ -241,8 +240,8 @@ skip the wait), and the three image-reference variables. The script:
   columns or newer migration records can break it. Do not reuse a migrated
   database volume for rollback.
 - This runbook does not change the image vulnerability baselines; see
-  `deploy/compose/IMAGES.md` and the security review for unfixed package
-  findings and signature/DHI verification follow-ups.
+  `deploy/compose/IMAGES.md` for unfixed package findings and signature/DHI
+  verification follow-ups.
 
 ## 2026-12-26 rehearsal results
 
