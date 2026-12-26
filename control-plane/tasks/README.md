@@ -22,6 +22,8 @@ export L3_ADMIN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))'
 
 前台运行，Ctrl+C 停止。管理地址默认 `http://127.0.0.1:8093/v1/`，MCP 地址为 `http://127.0.0.1:8093/mcp`。可设 `L3_PORT` 和独立的 Docker 卷名 `L3_VOLUME`，默认卷为 `sovereignai-l3`。重启保留数据。每次重新生成 L3_ADMIN 都会替换管理员凭据。不要把该凭据交给 Agent。仅在可信的本地 Docker 环境运行。
 
+在共享开发机上请先确认端口、卷和容器名未被占用，并使用独立网络与命名：`L3_PORT`、`L3_VOLUME`、`L3_NAME`（可选容器名）以及 `L3_NETWORK`（可选，需先创建或由脚本创建）。默认的 `8093` 端口与 `sovereignai-l3` 卷是共享名称，不用于隔离验收。首周隔离自测脚本位于 [`scripts/week1/`](../../scripts/week1/)：`week1-isolated.sh preflight|up|flow|status|down` 只操作以 `WEEK1_PROJECT` 开头的独立资源，卷默认保留供复测；`l3_flow_check.py` 通过真实 HTTP/MCP 路径验证工单委托、模拟退款审批与审计并输出脱敏证据。详见[首周自测报告](../../docs/week1-sovereignai-report.md)。
+
 ### 最小调用顺序
 
 所有管理端点使用 POST JSON，携带 `Authorization: Bearer <token>`。以下以租户 acme 为例。金额单位为分，时长单位为秒。ID 只使用 1 至 64 个英文字母、数字、下划线及连字符。禁止用客户原文作 ID。
