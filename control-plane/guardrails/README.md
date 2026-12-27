@@ -15,7 +15,7 @@
 
 ## 一条命令验收
 
-在仓库根目录执行。首次拉取 [DHI 镜像](../../deploy/compose/images.lock.env)可能需要先执行 `docker login dhi.io`。
+在仓库根目录执行。默认使用[官方公开镜像](../../deploy/compose/images.lock.env)，免登录即可运行；如果设置了 `SOVEREIGNAI_IMAGES=dhi`，需要先执行 `docker login dhi.io`，未登录时脚本会给出明确提示。强烈建议使用 DHI，切换方式和差异见[镜像清单](../../deploy/compose/IMAGES.md)。
 
 ```sh
 ./llmops/stack.sh guardrails-check

@@ -194,22 +194,37 @@ esac
                         versions = []
                         for name in ("langfuse", "lf-worker", "lf-clickhouse", "lf-redis"):
                             image = services[name]["image"]
-                            self.assertRegex(image, r"^dhi[.]io/[a-z-]+:[0-9.]+-debian13@sha256:[a-f0-9]{64}$")
+                            self.assertRegex(image, r"^docker[.]io/[a-z-]+/[a-z-]+:[0-9.]+@sha256:[a-f0-9]{64}$")
                             if name in ("langfuse", "lf-worker"):
                                 versions.append(image.split(":")[1].split("@")[0])
                         self.assertEqual(versions[0], versions[1])
+                        lock = dict(
+                            line.split("=", 1)
+                            for line in (ROOT / "deploy/compose/images.lock.env").read_text().splitlines()
+                            if line and not line.startswith("#")
+                        )
+                        self.assertEqual(services["langfuse"]["image"], lock["OFFICIAL_LANGFUSE_IMAGE"])
+                        self.assertEqual(services["lf-worker"]["image"], lock["OFFICIAL_LANGFUSE_WORKER_IMAGE"])
+                        self.assertEqual(services["lf-clickhouse"]["image"], lock["OFFICIAL_CLICKHOUSE_IMAGE"])
+                        self.assertEqual(services["lf-redis"]["image"], lock["OFFICIAL_REDIS_IMAGE"])
+                        self.assertEqual(services["lf-clickhouse"]["user"], "1001:1001")
+                        self.assertEqual(services["lf-redis"]["user"], "999:999")
                         self.assertEqual(services["lf-db"]["volumes"][0]["target"], "/var/lib/postgresql")
                         self.assertEqual(services["langfuse"]["ports"][0]["host_ip"], "127.0.0.1")
                         self.assertRegex(
                             services["lf-minio"]["image"],
                             r"^cgr[.]dev/chainguard/minio@sha256:[a-f0-9]{64}$",
                         )
-                        lock = dict(
-                            line.split("=", 1)
-                            for line in (ROOT / "deploy/compose/images.lock.env").read_text().splitlines()
-                            if line and not line.startswith("#")
-                        )
                         self.assertEqual(services["lf-minio"]["image"], lock["MINIO_IMAGE"])
                         self.assertEqual(services["lf-minio"].get("pull_policy"), "missing")
                         for name in ("lf-clickhouse", "lf-db", "lf-redis", "lf-minio", "lf-worker"):
                             self.assertFalse(services[name].get("ports"))
+                        env["SOVEREIGNAI_IMAGES"] = "dhi"
+                        dhi = json.loads(run(mode, "config", "--format", "json"))["services"]
+                        self.assertEqual(dhi["langfuse"]["image"], lock["DHI_LANGFUSE_IMAGE"])
+                        self.assertEqual(dhi["lf-worker"]["image"], lock["DHI_LANGFUSE_WORKER_IMAGE"])
+                        self.assertEqual(dhi["lf-clickhouse"]["image"], lock["DHI_CLICKHOUSE_IMAGE"])
+                        self.assertEqual(dhi["lf-redis"]["image"], lock["DHI_REDIS_IMAGE"])
+                        self.assertEqual(dhi["lf-clickhouse"]["user"], "1001:1001")
+                        self.assertEqual(dhi["lf-redis"]["user"], "65532:65532")
+                        env.pop("SOVEREIGNAI_IMAGES")

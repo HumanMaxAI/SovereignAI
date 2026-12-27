@@ -9,7 +9,7 @@ x-litellm-database-environment: &litellm-database-environment
 
 x-mcp-runtime: &mcp-runtime
   image: ${LITELLM_IMAGE:?Load images.lock.env}
-  user: "65532:65532"
+  user: "${LITELLM_USER:?Load images.lock.env}"
   cap_drop: [ALL]
   read_only: true
   tmpfs: [/tmp]
@@ -19,7 +19,7 @@ x-tool: &tool
   profiles: [mcp, standard, advanced]
   <<: *mcp-runtime
   healthcheck:
-    test: ["CMD", "/opt/litellm/bin/python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8000), 3).close()"]
+    test: ["CMD", "${LITELLM_PYTHON:?Load images.lock.env}", "-c", "import socket; socket.create_connection(('127.0.0.1', 8000), 3).close()"]
     interval: 5s
     retries: 12
 
@@ -60,7 +60,7 @@ services:
   litellm:
     image: ${LITELLM_IMAGE:?Load images.lock.env}
     restart: unless-stopped
-    user: "65532:65532"
+    user: "${LITELLM_USER:?Load images.lock.env}"
     command: ["--config", "/etc/sovereignai/litellm.yaml", "--host", "0.0.0.0", "--port", "4000"]
     environment:
       <<: *litellm-database-environment
@@ -105,7 +105,7 @@ services:
       litellm-migrate:
         condition: service_completed_successfully
     healthcheck:
-      test: ["CMD", "/opt/litellm/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4000/health/readiness', timeout=5)"]
+      test: ["CMD", "${LITELLM_PYTHON:?Load images.lock.env}", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4000/health/readiness', timeout=5)"]
       interval: 15s
       timeout: 10s
       retries: 5
@@ -121,7 +121,11 @@ services:
 
   moonshot:
     profiles: [eval]
-    build: ../../evaluation/moonshot
+    build:
+      context: ../../evaluation/moonshot
+      args:
+        MOONSHOT_BUILD_IMAGE: ${MOONSHOT_BUILD_IMAGE:?Load images.lock.env}
+        MOONSHOT_RUNTIME_IMAGE: ${MOONSHOT_RUNTIME_IMAGE:?Load images.lock.env}
     user: "65532:65532"
     networks: [evaluation]
     read_only: true
@@ -138,7 +142,7 @@ services:
 
   redis:
     image: ${REDIS_IMAGE:?Load images.lock.env}
-    user: "65532:65532"
+    user: "${REDIS_USER:?Load images.lock.env}"
     restart: unless-stopped
     command: ["redis-server", "/etc/sovereignai/redis.conf"]
     environment:
@@ -217,8 +221,8 @@ services:
   litellm-migrate:
     image: ${LITELLM_IMAGE:?Load images.lock.env}
     restart: "no"
-    user: "65532:65532"
-    entrypoint: ["/usr/bin/litellm"]
+    user: "${LITELLM_USER:?Load images.lock.env}"
+    entrypoint: ["${LITELLM_BIN:?Load images.lock.env}"]
     command: ["--skip_server_startup"]
     environment:
       <<: *litellm-database-environment
@@ -243,7 +247,7 @@ services:
     networks:
       - inference
     restart: unless-stopped
-    user: "65532:65532"
+    user: "${OLLAMA_USER:?Load images.lock.env}"
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     pids_limit: 1024
@@ -253,17 +257,17 @@ services:
     image: ${OLLAMA_IMAGE:?Load images.lock.env}
     command: [serve]
     environment:
-      HOME: /home/ollama
+      HOME: "${OLLAMA_HOME:?Load images.lock.env}"
       OLLAMA_MODELS: /models
       OLLAMA_MAX_LOADED_MODELS: "${OLLAMA_MAX_LOADED_MODELS:-1}"
       OLLAMA_HOST: 0.0.0.0:11434
       OLLAMA_NO_CLOUD: "1"
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3.5:2b}
     volumes:
-      - ollama-home:/home/ollama
+      - ollama-home:${OLLAMA_HOME:?Load images.lock.env}
       - ollama-models:/models
     healthcheck:
-      test: ["CMD", "/usr/bin/ollama", "list"]
+      test: ["CMD", "${OLLAMA_BIN:?Load images.lock.env}", "list"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -274,12 +278,12 @@ services:
   # Standard and Advanced
   clock:
     <<: *tool
-    entrypoint: ["/opt/litellm/bin/python", "-u", "/clock.py"]
+    entrypoint: ["${LITELLM_PYTHON:?Load images.lock.env}", "-u", "/clock.py"]
     volumes: ["../../tests/mcp_clock.py:/clock.py:ro"]
     networks: [tools]
   weather:
     <<: *tool
-    entrypoint: ["/opt/litellm/bin/python", "-u", "/weather.py"]
+    entrypoint: ["${LITELLM_PYTHON:?Load images.lock.env}", "-u", "/weather.py"]
     volumes: ["../../tests/mcp_weather.py:/weather.py:ro"]
     networks: [tools, weather-egress]
     mem_limit: 256m
@@ -287,14 +291,14 @@ services:
   mcp-agent:
     <<: *mcp-runtime
     profiles: [agent, standard, advanced]
-    entrypoint: ["/opt/litellm/bin/python", "-m", "uvicorn", "agent:app", "--app-dir", "/srv", "--host", "0.0.0.0", "--port", "8080"]
+    entrypoint: ["${LITELLM_PYTHON:?Load images.lock.env}", "-m", "uvicorn", "agent:app", "--app-dir", "/srv", "--host", "0.0.0.0", "--port", "8080"]
     volumes: ["../../apps/mcp-check/agent.py:/srv/agent.py:ro", "../../apps/mcp-check/spec.py:/srv/spec.py:ro"]
     env_file:
       - path: ${LLMOPS_AGENT_FILE:-.env.mcp-agent.${LLMOPS_PROJECT_NAME:-sovereignai-opc}}
         required: false
     networks: [agents]
     healthcheck:
-      test: ["CMD", "/opt/litellm/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/', timeout=3)"]
+      test: ["CMD", "${LITELLM_PYTHON:?Load images.lock.env}", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/', timeout=3)"]
       interval: 5s
       retries: 12
     mem_limit: 256m
@@ -343,6 +347,7 @@ services:
   lf-redis:
     <<: *lf-runtime
     image: ${REDIS_IMAGE:?Load images.lock.env}
+    user: "${REDIS_USER:?Load images.lock.env}"
     environment:
       REDISCLI_AUTH: ${LF_REDIS:-}
     command: ["redis-server", "--requirepass", "${LF_REDIS:-}", "--appendonly", "yes"]
@@ -354,6 +359,7 @@ services:
   lf-clickhouse:
     <<: *lf-runtime
     image: ${CLICKHOUSE_IMAGE:?Load images.lock.env}
+    user: "${CLICKHOUSE_USER:?Load images.lock.env}"
     environment:
       CLICKHOUSE_PASSWORD: ${LF_CLICKHOUSE:-}
     volumes: [lf-v4-clickhouse:/var/lib/clickhouse]

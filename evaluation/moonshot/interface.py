@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -66,7 +67,10 @@ def compose(profile, *args, payload=None):
 
 
 def credential(profile, operation, value):
-    return compose(profile, "exec", "-T", "litellm", "/opt/litellm/bin/python",
+    python = os.environ.get("LITELLM_PYTHON")
+    if not python:
+        raise RuntimeError("Run through llmops/stack.sh so the image runtime path is resolved.")
+    return compose(profile, "exec", "-T", "litellm", python,
                    "-c", KEY_COMMAND, payload=[operation, value]).strip()
 
 

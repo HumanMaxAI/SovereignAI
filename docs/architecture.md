@@ -2,7 +2,7 @@
 
 ## Scope and status
 
-This document records the six-layer monorepo design. The six capabilities, container workload requirement, LLMOps grouping, and DHI preference come from the project requirements. OPC and enterprise-host LLMOps both have Compose implementations; enterprise multi-host Kubernetes packaging remains planned. Orchestration frameworks, implementation languages for upper layers, policy engines, upper-layer databases, and applications remain unselected. LLMOps uses PostgreSQL for LiteLLM state.
+This document records the six-layer monorepo design. The six capabilities, container workload requirement, LLMOps grouping, and preference for Docker Hardened Images (DHI) come from the project requirements. The default deployment uses pinned official public images so installation needs no registry login; `SOVEREIGNAI_IMAGES=dhi` selects the recommended DHI set. OPC and enterprise-host LLMOps both have Compose implementations; enterprise multi-host Kubernetes packaging remains planned. Orchestration frameworks, implementation languages for upper layers, policy engines, upper-layer databases, and applications remain unselected. LLMOps uses PostgreSQL for LiteLLM state.
 
 ## Current Compose deployment
 
@@ -154,7 +154,7 @@ This section specifies intended enterprise controls. The LLMOps Compose implemen
 - Group inference and routing under `llmops/` because they form the model-serving foundation shared by both deployment profiles.
 - Separate policy management from runtime validation so policy ownership and execution enforcement remain clear. A reliable policy distribution and revision mechanism will be required.
 - Keep deployment profiles outside modules to avoid duplicating the stack by audience. Shared architecture does not imply identical capacity, availability, or operational settings.
-- Prefer DHI while allowing documented compatibility exceptions. A DHI base does not establish the provenance or security of application dependencies added on top.
+- Strongly prefer DHI while allowing documented compatibility exceptions and a login-free official-image default. A DHI base does not establish the provenance or security of application dependencies added on top.
 
 ## First implementation boundary
 

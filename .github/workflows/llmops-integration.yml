@@ -1,10 +1,16 @@
 name: LLMOps container acceptance
 
-# Deliberately separate from pull_request: DHI credentials are only used by an
-# operator's explicit dispatch, never by untrusted pull-request jobs.
+# Deliberately separate from pull_request: the default public-image run needs no
+# credentials, and DHI credentials are only used by an operator's explicit
+# dispatch with images=dhi, never by untrusted pull-request jobs.
 on:
   workflow_dispatch:
     inputs:
+      images:
+        description: Image set to validate
+        type: choice
+        options: [official, dhi]
+        default: official
       langfuse:
         description: Check local Langfuse trace ingestion after OPC acceptance
         type: boolean
@@ -21,6 +27,7 @@ jobs:
       LLMOPS_PROJECT_NAME: sovereignai-ci-${{ github.run_id }}-${{ github.run_attempt }}
       LLMOPS_ENV_FILE: /tmp/sovereignai-${{ github.run_id }}-${{ github.run_attempt }}.env
       LITELLM_PORT: '0'
+      SOVEREIGNAI_IMAGES: ${{ inputs.images }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,6 +36,7 @@ jobs:
         with:
           python-version: '3.13'
       - name: Authenticate to DHI
+        if: inputs.images == 'dhi'
         env:
           DHI_USERNAME: ${{ secrets.DHI_USERNAME }}
           DHI_TOKEN: ${{ secrets.DHI_TOKEN }}
@@ -80,5 +88,5 @@ jobs:
             fi
             LLMOPS_ONLINE=1 ./llmops/stack.sh opc down --volumes --remove-orphans
           fi
-          docker logout dhi.io
+          if [ "${{ inputs.images }}" = dhi ]; then docker logout dhi.io; fi
           rm -f "$LLMOPS_ENV_FILE" "$LLMOPS_ENV_FILE.langfuse" "$RUNNER_TEMP/litellm.dump"

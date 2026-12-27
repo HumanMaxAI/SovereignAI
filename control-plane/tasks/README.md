@@ -4,7 +4,7 @@
 
 ## 验收
 
-在仓库根目录运行，首次拉取锁定镜像可能需要登录 dhi.io。
+在仓库根目录运行。默认使用官方公开镜像，免登录即可运行；如需改用强烈建议的 Docker Hardened Images（DHI），先执行 `docker login dhi.io`，再设置 `SOVEREIGNAI_IMAGES=dhi`。未登录时会提示先执行 `docker login dhi.io`。
 
 ```sh
 ./llmops/stack.sh l3-check

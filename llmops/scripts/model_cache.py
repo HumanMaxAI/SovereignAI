@@ -58,6 +58,11 @@ def override(selected):
 if __name__ == "__main__":
     shared = Path("/models")
     os.chown(shared, 65532, 65532)
+    home = Path("/home/ollama")
+    if home.is_dir():
+        status = home.stat()
+        if (status.st_uid, status.st_gid) != (65532, 65532):
+            os.chown(home, 65532, 65532)
     os.setgroups([])
     os.setgid(65532)
     os.setuid(65532)

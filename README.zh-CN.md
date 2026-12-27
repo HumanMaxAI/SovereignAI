@@ -59,6 +59,10 @@
 
 首次启动时，脚本会在 `deploy/compose/` 创建本地 `.env`。标准版和高级版按项目生成 `.env.mcp-agent.<项目名>`，三档中仅高级版加载 `.env.langfuse`。可选的 Lens 单独使用 `.env.lens`。请妥善保管这些文件，随数据库备份。
 
+默认安装使用各项目官方公开镜像，全部固定版本和对应多平台 digest，**无需登录任何镜像仓库**。**强烈建议改用 Docker Hardened Images（DHI）**，尤其是生产环境和联网主机：DHI 提供最小化加固镜像和非 root 默认用户，部分组件可验证 Docker 签名；代价是需要一次 `docker login dhi.io`，且运行路径或 UID 与官方镜像不同。切换方式：先执行 `docker login dhi.io`，再设置 `SOVEREIGNAI_IMAGES=dhi`（或写入私有环境文件）。该选项对 `stack.sh` 的所有入口生效（`l3-check`、`l3-serve`、`guardrails-check`、`kya-check`、`opc` 三档和 `enterprise`）。默认模式启动时会打印一行非交互提示，给出切换方法；选 DHI 但未登录时会明确提示执行 `docker login dhi.io`。两种镜像的差异、安全限制和数据卷兼容性见 [镜像清单](deploy/compose/IMAGES.md)。
+
+已有安装如果环境文件里没有记录 `SOVEREIGNAI_IMAGES`，会继续使用 DHI，不会被悄悄换成别的镜像，并提示如何保留 DHI 或切换到官方镜像。脚本不会删除、重建或自动迁移已有数据卷；切换前请先核对 `IMAGES.md` 中的 UID/缓存路径兼容性表（例如 vLLM 缓存卷和 `lf-v4-redis` 不能直接跨镜像集切换）。
+
 从高级版切回标准版只停止 Langfuse 及其依赖。切回最简版还会停止 MCP 工具容器和测试 Agent，保留数据卷、密钥及数据库注册记录。原 `opc unified` 等同于 `opc advanced`。标准版和高级版的天气和 Context7 工具需要联网，Lens 仍单独启用。
 
 ## OPC 快速开始
@@ -72,12 +76,11 @@
 在仓库根目录执行以下命令。已有 `deploy/compose/.env` 时跳过 `init`，改用 `./llmops/stack.sh init-db` 补齐 Redis 密码。该命令保留现有密钥。
 
 ```sh
-docker login dhi.io
 ./llmops/stack.sh init
 ./llmops/stack.sh opc doctor
 ```
 
-`init` 根据 [环境变量示例](deploy/compose/.env.example) 创建私有配置文件，并生成网关密钥、数据库密码和加密盐值。请妥善保管这些值，尤其是 `LITELLM_SALT_KEY`。不要提交私有配置或公开完整的 Compose 渲染结果。
+`init` 根据 [环境变量示例](deploy/compose/.env.example) 创建私有配置文件，并生成网关密钥、数据库密码和加密盐值；同时记录 `SOVEREIGNAI_IMAGES`（默认 `official`）。如需 DHI，先执行 `docker login dhi.io`，再用 `SOVEREIGNAI_IMAGES=dhi ./llmops/stack.sh init` 初始化，或稍后在 shell 中导出 `SOVEREIGNAI_IMAGES=dhi`。请妥善保管这些值，尤其是 `LITELLM_SALT_KEY`。不要提交私有配置或公开完整的 Compose 渲染结果。
 
 ### 2. 首次联网下载
 
@@ -159,7 +162,7 @@ curl http://127.0.0.1:4000/v1/chat/completions \
 
 ## 部署原则与参考资料
 
-所有可运行的组件均采用容器部署，优先选用 Docker Hardened Images（DHI）。通过配置和适配器集成上游项目，模型与持久化数据使用独立存储，密钥在运行时注入。评估数据主权时，还需核查数据存放地点、运维权限、网络出口、模型来源和适用法规。
+所有可运行的组件均采用容器部署。默认使用各项目官方公开镜像以保证免登录安装，**强烈建议**选用 Docker Hardened Images（DHI），通过 `SOVEREIGNAI_IMAGES=dhi` 一键切换。通过配置和适配器集成上游项目，模型与持久化数据使用独立存储，密钥在运行时注入。评估数据主权时，还需核查数据存放地点、运维权限、网络出口、模型来源和适用法规。
 
 - [架构与网络边界](docs/architecture.md)
 - [Compose 部署指南](deploy/compose/README.md)

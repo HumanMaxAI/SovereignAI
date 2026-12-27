@@ -18,13 +18,16 @@ class ComposeContracts(unittest.TestCase):
         self.env = dict(os.environ, LLMOPS_ENV_FILE=str(self.env_file), LLMOPS_ONLINE="0")
         self.run_stack("init")
 
-    def run_stack(self, *args, online=False, check=True):
+    def run_stack(self, *args, online=False, check=True, mode=None):
         env = dict(self.env, LLMOPS_ONLINE="1" if online else "0")
+        if mode is not None:
+            env["SOVEREIGNAI_IMAGES"] = mode
         return subprocess.run(["sh", str(STACK), *args], env=env, cwd=self.temp.name,
                               text=True, capture_output=True, check=check)
 
-    def render(self, profile, online=False):
-        return json.loads(self.run_stack(profile, "config", "--format", "json", online=online).stdout)
+    def render(self, profile, online=False, mode=None):
+        return json.loads(self.run_stack(profile, "config", "--format", "json", online=online,
+                                        mode=mode).stdout)
 
     def test_reference_models_match_with_and_without_example_settings(self):
         self.env.pop("OLLAMA_MODEL", None)
@@ -67,24 +70,43 @@ class ComposeContracts(unittest.TestCase):
         self.assertEqual(upgraded, self.env_file.read_text())
 
     def test_profiles_only_publish_gateway_and_pin_images(self):
-        for profile in ("opc", "enterprise"):
-            with self.subTest(profile=profile):
-                config = self.render(profile)
-                services = config["services"]
-                expected = {"redis", "inference", "litellm", "postgres", "postgres-init", "litellm-migrate"}
-                if profile == "enterprise":
-                    expected.update({"inference-reasoning", "inference-embedding", "inference-reranking"})
-                self.assertEqual(set(services), expected)
-                self.assertNotIn("ports", services["inference"])
-                self.assertEqual(services["litellm"]["ports"][0]["host_ip"], "127.0.0.1")
-                self.assertTrue(config["networks"]["inference"]["internal"])
-                self.assertEqual(set(services["inference"]["networks"]), {"inference"})
-                for service in services.values():
-                    database = service in (services["postgres"], services["postgres-init"])
-                    prefix = r"^(docker.io/library/)?postgres:19[.]0-trixie" if database else r"^dhi[.]io/.+"
-                    self.assertRegex(service["image"], prefix + r"@sha256:[a-f0-9]{64}$")
-                    self.assertEqual(service["user"], "999:999" if database else "65532:65532")
-                    self.assertEqual(service["cap_drop"], ["ALL"])
+        for mode, prefix in (("official", r"^docker[.]io/"), ("dhi", r"^dhi[.]io/")):
+            for profile in ("opc", "enterprise"):
+                with self.subTest(mode=mode, profile=profile):
+                    config = self.render(profile, mode=mode)
+                    services = config["services"]
+                    expected = {"redis", "inference", "litellm", "postgres", "postgres-init", "litellm-migrate"}
+                    if profile == "enterprise":
+                        expected.update({"inference-reasoning", "inference-embedding", "inference-reranking"})
+                    self.assertEqual(set(services), expected)
+                    self.assertNotIn("ports", services["inference"])
+                    self.assertEqual(services["litellm"]["ports"][0]["host_ip"], "127.0.0.1")
+                    self.assertTrue(config["networks"]["inference"]["internal"])
+                    self.assertEqual(set(services["inference"]["networks"]), {"inference"})
+                    for name, service in services.items():
+                        database = name in ("postgres", "postgres-init")
+                        image_prefix = (r"^(docker[.]io/library/)?postgres:19[.]0-trixie"
+                                        if database else prefix)
+                        self.assertRegex(service["image"], image_prefix + r".*@sha256:[a-f0-9]{64}$")
+                        expected_user = "999:999" if database else (
+                            "999:999" if (mode == "official" and name == "redis") else
+                            "2000:0" if (mode == "official" and (
+                                name.startswith("inference-") or
+                                (profile == "enterprise" and name == "inference"))) else
+                            "65532:65532"
+                        )
+                        self.assertEqual(service["user"], expected_user)
+                        self.assertEqual(service["cap_drop"], ["ALL"])
+                        self.assertEqual(service["security_opt"], ["no-new-privileges:true"])
+                    python = "/app/.venv/bin/python" if mode == "official" else "/opt/litellm/bin/python"
+                    self.assertEqual(services["litellm"]["healthcheck"]["test"][1], python)
+                    self.assertEqual(services["litellm-migrate"]["entrypoint"],
+                                     ["/app/.venv/bin/litellm" if mode == "official" else "/usr/bin/litellm"])
+                    if profile == "opc":
+                        self.assertEqual(services["inference"]["healthcheck"]["test"][1], "/usr/bin/ollama")
+                    else:
+                        vllm_python = "/usr/bin/python3" if mode == "official" else "/opt/venv/bin/python"
+                        self.assertEqual(services["inference"]["healthcheck"]["test"][1], vllm_python)
 
     def test_image_lock_pins_index_digests_and_minio(self):
         lock = (ROOT / "deploy/compose/images.lock.env").read_text()
@@ -99,15 +121,25 @@ class ComposeContracts(unittest.TestCase):
                 self.assertRegex(name, r"^[A-Z0-9_]+_IMAGE$")
                 self.assertRegex(reference, r"@sha256:[a-f0-9]{64}$")
                 self.assertNotIn(":latest", reference)
-        self.assertRegex(images["LITELLM_IMAGE"], r"^dhi[.]io/litellm:1[.]115[.]1-debian13@sha256:")
+        for key in ("LITELLM", "OLLAMA", "VLLM", "REDIS", "LANGFUSE", "LANGFUSE_WORKER",
+                    "CLICKHOUSE", "MOONSHOT_BUILD", "MOONSHOT_RUNTIME"):
+            self.assertIn("OFFICIAL_" + key + "_IMAGE", images)
+            self.assertIn("DHI_" + key + "_IMAGE", images)
+            self.assertRegex(images["OFFICIAL_" + key + "_IMAGE"], r"^docker[.]io/[^@]+@sha256:[a-f0-9]{64}$")
+            self.assertRegex(images["DHI_" + key + "_IMAGE"], r"^dhi[.]io/[^@]+@sha256:[a-f0-9]{64}$")
+        self.assertRegex(images["OFFICIAL_LITELLM_IMAGE"], r"^docker[.]io/litellm/litellm:v1[.]115[.]1@sha256:")
+        self.assertRegex(images["DHI_LITELLM_IMAGE"], r"^dhi[.]io/litellm:1[.]115[.]1-debian13@sha256:")
         self.assertRegex(images["POSTGRES_IMAGE"], r"^(docker[.]io/library/)?postgres:19[.]0-trixie@sha256:")
         self.assertRegex(images["MINIO_IMAGE"], r"^cgr[.]dev/chainguard/minio@sha256:[a-f0-9]{64}$")
         for profile in ("opc", "enterprise"):
-            services = self.render(profile)["services"]
-            self.assertEqual(services["litellm"]["image"], images["LITELLM_IMAGE"])
-            self.assertEqual(services["litellm-migrate"]["image"], images["LITELLM_IMAGE"])
+            services = self.render(profile, mode="official")["services"]
+            self.assertEqual(services["litellm"]["image"], images["OFFICIAL_LITELLM_IMAGE"])
+            self.assertEqual(services["litellm-migrate"]["image"], images["OFFICIAL_LITELLM_IMAGE"])
             self.assertEqual(services["postgres"]["image"], images["POSTGRES_IMAGE"])
             self.assertEqual(services["postgres-init"]["image"], images["POSTGRES_IMAGE"])
+            dhi = self.render(profile, mode="dhi")["services"]
+            self.assertEqual(dhi["litellm"]["image"], images["DHI_LITELLM_IMAGE"])
+            self.assertEqual(dhi["redis"]["image"], images["DHI_REDIS_IMAGE"])
 
     def test_provisioning_egress_is_opt_in_and_only_for_inference(self):
         for profile in ("opc", "enterprise"):
