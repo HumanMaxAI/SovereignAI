@@ -224,6 +224,10 @@ esac
         result = self.run_stack("opc", "minimal", "up", env=env)
         lines = [line for line in result.stderr.splitlines() if "SOVEREIGNAI_IMAGES" in line]
         self.assertEqual(len(lines), 1)
+        self.assertIn("Official public images are in use", lines[0])
+        self.assertIn("strongly recommended", lines[0])
+        self.assertIn("强烈建议", lines[0])
+        self.assertLess(lines[0].index("strongly recommended"), lines[0].index("强烈建议"))
         self.assertIn("docker login dhi.io", lines[0])
         self.assertIn("SOVEREIGNAI_IMAGES=dhi", lines[0])
 

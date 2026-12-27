@@ -24,7 +24,7 @@ sai_load_images() {
 
 sai_default_notice() {
     [ "$SOVEREIGNAI_IMAGE_MODE" = official ] || return 0
-    printf '%s\n' '提示：当前使用官方公开镜像（免登录）。强烈建议改用 Docker Hardened Images (DHI)：先执行 docker login dhi.io，再设置 SOVEREIGNAI_IMAGES=dhi。' >&2
+    printf '%s\n' 'Official public images are in use (no registry login required). Docker Hardened Images (DHI) are strongly recommended: run docker login dhi.io, then set SOVEREIGNAI_IMAGES=dhi. 提示：当前使用官方公开镜像（免登录）。强烈建议改用 Docker Hardened Images (DHI)：先执行 docker login dhi.io，再设置 SOVEREIGNAI_IMAGES=dhi。' >&2
 }
 
 sai_require_dhi() {
