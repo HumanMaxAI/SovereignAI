@@ -4,6 +4,7 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 DEPLOY="$ROOT/deploy/compose"
 ENV_FILE=${LLMOPS_ENV_FILE:-"$DEPLOY/.env"}
+. "$ROOT/llmops/scripts/images.sh"
 
 usage() {
     echo "Usage: $0 {init|init-db|init-langfuse|guardrails-check|kya-check|l3-check|l3-serve} | {opc|enterprise} <docker compose arguments>" >&2
@@ -49,15 +50,17 @@ case "$MODE" in
     guardrails-check)
         [ "$#" -eq 0 ] || usage
         # Run the pinned proxy and a synthetic provider on isolated loopback.
-        . "$DEPLOY/images.lock.env"
+        sai_load_images "$ENV_FILE"
+        sai_default_notice
+        sai_require_dhi "$LITELLM_IMAGE" || exit 1
         LLMOPS_GUARDRAILS=1 LLMOPS_LANGFUSE=0 python3 "$ROOT/llmops/scripts/catalogue.py" opc 0 |
-            docker run --rm -i --network none --user 65532:65532 --cap-drop ALL \
+            docker run --rm -i --network none --user "$LITELLM_USER" --cap-drop ALL \
                 --security-opt no-new-privileges --read-only --tmpfs /tmp:rw,size=256m \
                 -v "$ROOT/control-plane/guardrails:/checks:ro" \
                 -v "$ROOT/llmops/routing/litellm/cache_policy.py:/hooks/cache_policy.py:ro" \
                 -e HOME=/tmp -e PYTHONPATH=/checks:/hooks -e LITELLM_LOCAL_MODEL_COST_MAP=True \
                 -e LITELLM_TELEMETRY=False -e RESPONSE_CACHE_ENABLED=false \
-                --entrypoint /opt/litellm/bin/python "$LITELLM_IMAGE" -u /checks/check.py
+                --entrypoint "$LITELLM_PYTHON" "$LITELLM_IMAGE" -u /checks/check.py
         exit 0
         ;;
     init-langfuse)
@@ -65,6 +68,7 @@ case "$MODE" in
         if [ ! -e "$ENV_FILE" ]; then
             sh "$ROOT/llmops/stack.sh" init
         fi
+        sai_load_images "$ENV_FILE"
         if [ -f "$ENV_FILE.langfuse" ]; then
             echo "Reusing existing Langfuse credentials: $ENV_FILE.langfuse"
             exit 0
@@ -82,6 +86,7 @@ case "$MODE" in
     init-db)
         [ "$#" -eq 0 ] || usage
         [ -f "$ENV_FILE" ] || { echo "Run $0 init first." >&2; exit 1; }
+        sai_load_images "$ENV_FILE"
         command -v openssl >/dev/null
         chmod 600 "$ENV_FILE"
         for NAME in POSTGRES_PASSWORD LITELLM_DB_PASSWORD LITELLM_SALT_KEY REDIS_PASSWORD; do
@@ -99,6 +104,11 @@ case "$MODE" in
             echo "Environment file already exists; leaving it unchanged." >&2
             exit 1
         fi
+        IMAGE_MODE=${SOVEREIGNAI_IMAGES:-official}
+        case "$IMAGE_MODE" in
+            official|dhi) ;;
+            *) echo "SOVEREIGNAI_IMAGES must be official or dhi." >&2; exit 2 ;;
+        esac
         command -v openssl >/dev/null
         GATEWAY_KEY=$(openssl rand -hex 32)
         INFERENCE_KEY=$(openssl rand -hex 32)
@@ -110,7 +120,7 @@ case "$MODE" in
         # noclobber also prevents overwriting a file created concurrently.
         (
             set -C
-            { cat "$DEPLOY/.env.example"
+            { sed "s/^SOVEREIGNAI_IMAGES=.*/SOVEREIGNAI_IMAGES=$IMAGE_MODE/" "$DEPLOY/.env.example"
               printf '\nLITELLM_MASTER_KEY=sk-%s\n' "$GATEWAY_KEY"
               printf 'VLLM_API_KEY=sk-%s\n' "$INFERENCE_KEY"
               printf 'REDIS_PASSWORD=%s\n' "$REDIS_SECRET"
@@ -155,6 +165,8 @@ if [ ! -f "$ENV_FILE" ]; then
     echo "Missing environment file. Run $0 init first." >&2
     exit 1
 fi
+IMAGE_ENV=$(mktemp)
+sai_load_images "$ENV_FILE" "$IMAGE_ENV"
 
 PROJECT=${LLMOPS_PROJECT_NAME:-"sovereignai-$MODE"}
 case "$PROJECT" in
@@ -187,7 +199,7 @@ esac
 # Explicit files make invocation independent of the working directory.
 OVERLAY=$(mktemp)
 MODEL_OVERLAY=$(mktemp)
-trap 'rm -f "$OVERLAY" "$MODEL_OVERLAY"' EXIT
+trap 'rm -f "$IMAGE_ENV" "$OVERLAY" "$MODEL_OVERLAY"' EXIT
 python3 "$ROOT/llmops/scripts/catalogue.py" "$MODE" "$ONLINE" > "$OVERLAY"
 compose() {
     if [ -s "$MODEL_OVERLAY" ]; then
@@ -212,7 +224,7 @@ compose() {
         *) echo "LLMOPS_LANGFUSE must be 0 or 1" >&2; exit 2 ;;
     esac
     docker compose --project-name "$PROJECT" \
-        --env-file "$DEPLOY/images.lock.env" --env-file "$ENV_FILE" \
+        --env-file "$IMAGE_ENV" --env-file "$ENV_FILE" \
         -f "$DEPLOY/compose.yaml" "$@"
 }
 manage_mcp() {
@@ -223,6 +235,8 @@ manage_mcp() {
 prepare_models() {
     # Resolve the same external volume and pinned Python image as Compose.
     cache=$(compose config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["volumes"]["ollama-models"]["name"])')
+    home_volume=$(compose config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["volumes"].get("ollama-home", {}).get("name", ""))')
+    [ -n "$home_volume" ] || home_volume="${PROJECT}_ollama-home"
     image=$(compose config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["services"]["litellm"]["image"])')
     case "$cache" in
         ''|[!a-zA-Z0-9]*|*[!a-zA-Z0-9_.-]*|*_ollama-data)
@@ -236,6 +250,12 @@ for name in env.get("EXTRA_ROUTES", "").split(","):
     if name:
         print(env[name.upper() + "_MODEL"])')
     docker volume create "$cache" >/dev/null
+    if ! docker volume inspect "$home_volume" >/dev/null 2>&1; then
+        docker volume create \
+            --label "com.docker.compose.project=$PROJECT" \
+            --label com.docker.compose.volume=ollama-home \
+            "$home_volume" >/dev/null
+    fi
     homes=$(docker volume ls --filter label=com.docker.compose.volume=ollama-data --format '{{.Name}}')
     set --
     for home in $homes; do
@@ -247,7 +267,8 @@ for name in env.get("EXTRA_ROUTES", "").split(","):
                 set -- "$@" -v "$home:/legacy/$home:ro" ;;
         esac
     done
-    set -- "$@" -v "$cache:/models" --entrypoint /opt/litellm/bin/python "$image" -I -B -
+    set -- "$@" -v "$home_volume:/home/ollama" -v "$cache:/models" \
+        --entrypoint "$LITELLM_PYTHON" "$image" -I -B -
     while IFS= read -r model; do
         set -- "$@" "$model"
     done <<EOF
@@ -274,6 +295,24 @@ $running
 EOF
     if [ "$#" -gt 0 ]; then docker stop "$@"; fi
 }
+if [ "$SOVEREIGNAI_IMAGE_MODE" = dhi ]; then
+    case "$1" in
+        up|create|run|pull|pull-chat|pull-models)
+            images=$(compose config --format json | python3 -c '
+import json, sys
+print("\n".join(sorted({
+    service.get("image", "")
+    for service in json.load(sys.stdin)["services"].values()
+    if service.get("image")})))')
+            # shellcheck disable=SC2086
+            sai_require_dhi $images || exit 1
+            ;;
+    esac
+elif [ "$SOVEREIGNAI_IMAGE_MODE" = official ]; then
+    case "$1" in
+        up|create|run) sai_default_notice ;;
+    esac
+fi
 case "$1" in
     up|create|run)
         if [ "$MODE" = opc ]; then prepare_models; fi
@@ -303,13 +342,13 @@ case "$1" in
         [ "$#" -eq 1 ] && [ "$MODE" = opc ] && [ "$ONLINE" = 0 ] || usage
         prepare_models
         compose up -d --no-deps --wait inference
-        if compose exec -T litellm /opt/litellm/bin/python /etc/sovereignai/smoke.py check-chat; then
+        if compose exec -T litellm "$LITELLM_PYTHON" /etc/sovereignai/smoke.py check-chat; then
             exit 0
         else
             code=$?
             [ "$code" = 44 ] || exit "$code"
         fi
-        MODEL=$(compose exec -T litellm /opt/litellm/bin/python -c 'import os; print(os.environ["MODEL_NAME"])')
+        MODEL=$(compose exec -T litellm "$LITELLM_PYTHON" -c 'import os; print(os.environ["MODEL_NAME"])')
         [ -n "$MODEL" ] || exit 1
         (
             offline_overlay=$OVERLAY
@@ -323,7 +362,7 @@ case "$1" in
         ;;
     pull-models)
         [ "$#" -eq 1 ] && [ "$MODE" = opc ] && [ "$ONLINE" = 1 ] || usage
-        compose exec -T litellm /opt/litellm/bin/python /etc/sovereignai/smoke.py pull-models
+        compose exec -T litellm "$LITELLM_PYTHON" /etc/sovereignai/smoke.py pull-models
         ;;
     eval|benchmark)
         ACTION=$1
@@ -348,11 +387,11 @@ EOF
         ;;
     langfuse-smoke)
         [ "${LLMOPS_LANGFUSE:-0}" = 1 ] || usage
-        compose exec -T litellm /opt/litellm/bin/python /etc/sovereignai/lf_export.py
+        compose exec -T litellm "$LITELLM_PYTHON" /etc/sovereignai/lf_export.py
         ;;
     smoke)
         [ "$#" -eq 1 ] || usage
-        compose exec -T litellm /opt/litellm/bin/python /etc/sovereignai/smoke.py
+        compose exec -T litellm "$LITELLM_PYTHON" /etc/sovereignai/smoke.py
         ;;
     doctor)
         [ "$#" -eq 1 ] || usage
@@ -364,7 +403,7 @@ EOF
             echo "Docker engine is unavailable; start it and retry." >&2
             exit 1
         fi
-        echo "PASS: Compose configuration and Docker engine; project=$PROJECT profile=$MODE online=$ONLINE"
+        echo "PASS: Compose configuration and Docker engine; project=$PROJECT profile=$MODE online=$ONLINE image_mode=$SOVEREIGNAI_IMAGE_MODE"
         if [ "$MODE" = enterprise ]; then
             echo "NVIDIA device access and GPU compatibility still require live serving validation."
         fi

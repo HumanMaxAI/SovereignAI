@@ -23,7 +23,7 @@ services:
       - ${VLLM_GPU_MEMORY_UTILIZATION:-0.80}
       - --disable-log-requests
     volumes:
-      - vllm-cache:/home/nonroot/.cache
+      - vllm-cache:${VLLM_CACHE_DIR:?Load images.lock.env}
 
 volumes:
   vllm-cache: {}

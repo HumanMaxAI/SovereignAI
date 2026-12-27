@@ -31,6 +31,8 @@ All three presets use [one Compose file](deploy/compose/compose.yaml) and share 
 
 The launcher creates the local `deploy/compose/.env` on first startup. Standard and Advanced provision a project-specific agent key. Only Advanced loads `.env.langfuse` among the presets. Lens uses a separate optional `.env.lens`. Keep these files private and back them up with the database. The enterprise vLLM override requires Docker Compose 2.24.4 or later.
 
+Default installations pull each project's official public images, pinned by version and multi-platform digest, so no container registry login is needed. **Docker Hardened Images (DHI) are strongly recommended**, especially for production: run `docker login dhi.io` and set `SOVEREIGNAI_IMAGES=dhi` (or record it in the environment file). The option applies to every launcher entry. Default startup prints one non-blocking reminder with the switch method. Existing installations without a recorded choice keep using DHI rather than silently changing images, and data volumes are never removed or migrated automatically. See [Container images](deploy/compose/README.md#container-images) and the [image inventory](deploy/compose/IMAGES.md) for runtime differences and volume-switching limits.
+
 1. **Run one task locally.** Individuals and small teams can start with the [OPC deployment](deploy/compose/README.md) and choose a model that fits their available memory. Once the images and model weights are downloaded, disconnect from the internet and try summarizing a note locally.
 2. **Manage access and usage.** Connect models through LiteLLM, issue separate keys for applications or teams, set rate limits, and review usage records.
 3. **Test whether you can switch models.** Compare answers on the same tasks, then use [local benchmarks](docs/llmops-benchmark.md) and [evaluation reports](evaluation/README.md) to decide which model fits your hardware and workload.
@@ -102,7 +104,7 @@ LLMOps includes deployment configuration, an initialization/Compose helper, and 
 - OPC and enterprise-host LLMOps profiles both use Docker Compose. Kubernetes is planned for enterprise multi-host deployments.
 - The complete OPC runtime fits on one local machine with sufficient RAM, storage, and accelerator capacity for the selected models. Required platform services run locally; external tools and model providers are optional integrations.
 - Enterprise deployments separate application access, management, agent execution, tools/MCP, model serving, and data services into network segments with explicit access rules.
-- Prefer Docker Hardened Images (DHI) for compatible application bases and supporting services. Record compatibility exceptions, including GPU runtime needs.
+- Strongly prefer Docker Hardened Images (DHI) for compatible application bases and supporting services. The default deployment uses pinned official public images so new users can install without any registry login; switch to DHI with `SOVEREIGNAI_IMAGES=dhi`. Record compatibility exceptions, including GPU runtime needs.
 - Keep model weights and durable runtime data in volumes or external storage; inject secrets at runtime.
 - Integrate upstream vLLM, Ollama, and LiteLLM through configuration and adapters rather than vendoring their source.
 

@@ -1,35 +1,90 @@
 # LLMOps image inventory
 
-[images.lock.env](images.lock.env) is the authoritative image selection file. LiteLLM, Ollama, Redis and vLLM use DHI. The PostgreSQL 19.0 Debian 13 tags were unavailable in the DHI registry during this upgrade, so the database and role initializer share the [Docker Official Image](https://hub.docker.com/_/postgres). Its locked OCI index includes linux/amd64 and linux/arm64. Recheck DHI availability on updates and validate UID, volume ownership, initialization and backup behavior before switching.
+[images.lock.env](images.lock.env) is the authoritative image selection file. It contains two locked sets: the default official public images from each project, and the opt-in Docker Hardened Images (DHI). The shared PostgreSQL and Chainguard MinIO images are the same in both sets. `llmops/stack.sh` asks `llmops/scripts/images.py` to resolve the selected set and its runtime paths/UIDs. The PostgreSQL 19.0 Debian 13 tags were unavailable in the DHI registry, so the database and role initializer use the [Docker Official Image](https://hub.docker.com/_/postgres) in both modes.
 
-All locked references are multi-platform OCI index digests, not single-platform manifest digests. Tags can move upstream even when the version in the tag is unchanged, so keep the digest pins and update them deliberately.
+All locked references use version tags plus multi-platform OCI index digests, not single-platform manifest digests or `latest`. Tags can move upstream even when the version in the tag is unchanged, so keep the digest pins and update them deliberately. No third-party converted images are used. The only tagless entry is MinIO: Chainguard publishes only rolling tags for its Chainguard fork (upstream `minio/minio` is archived), so `MINIO_IMAGE` pins the multi-platform index digest directly and `lf-minio` uses `pull_policy: missing`; it remains an explicit exception in both modes.
 
-| Component | Selected tag | Runtime contract |
+## Selection and switching
+
+- Default (no setting): official public images, pulled anonymously from Docker Hub; no registry login is required.
+- Opt-in: `SOVEREIGNAI_IMAGES=dhi` after `docker login dhi.io`. The option applies to every `stack.sh` entry, the task and guardrail scripts, all OPC presets, and enterprise. `init` records the value in the private environment file; an exported `SOVEREIGNAI_IMAGES` overrides the recorded value for that run.
+- DHI is strongly recommended, especially for production and internet-connected hosts: it provides hardened minimal images and non-root defaults, and Docker's public key verified the index signatures of the five locked DHI application digests on 2026-12-26. This is a recommendation, not a claim that official images are known-insecure or that DHI has zero vulnerabilities; the signature proves the publisher and integrity of the digest, not absence of bugs.
+- Existing environment files without `SOVEREIGNAI_IMAGES` keep using DHI so upgrades never silently change images. The launcher prints how to record `SOVEREIGNAI_IMAGES=dhi` or switch to `SOVEREIGNAI_IMAGES=official`. It never deletes or rewrites existing data volumes. Review the compatibility table below before switching an existing installation.
+- In default mode, startup prints one non-blocking line recommending DHI and showing the login and variable to use. In DHI mode, a missing image that cannot be inspected stops with an explicit `docker login dhi.io` instruction.
+
+### Official public image set (default)
+
+| Component | Locked tag | Runtime contract | Data / compatibility notes |
+| --- | --- | --- | --- |
+| LiteLLM | `docker.io/litellm/litellm:v1.115.1` | Nonroot UID/GID 65532; port 4000; Python `/app/.venv/bin/python`; entrypoint `/app/docker-entrypoint.sh` | 1.115.1 is the same fixed version as the DHI image (including `GHSA-pr9m-xfj5-j534`); no local persistent volume |
+| Ollama | `docker.io/ollama/ollama:0.40.13` | Official image defaults to root; Compose runs it as 65532:65532; binary `/usr/bin/ollama`; CPU profile; persistent `/home/ollama` | `/home/ollama` is absent from the official image; the launcher creates the named volume and assigns it to 65532 with a one-shot chown helper before the non-root container starts. `/models` and `/home/ollama` paths and 65532 ownership match DHI |
+| vLLM | `docker.io/vllm/vllm-openai:v0.33.0` | Image ships non-root user `vllm` UID 2000 GID 0; Compose uses `2000:0`; Python `/usr/bin/python3`; cache `/home/vllm/.cache`; NVIDIA/CUDA 13.0 | Cache path and UID differ from DHI; existing vLLM cache volumes cannot be reused directly across sets |
+| Redis | `docker.io/library/redis:8.10.5` | Compose uses UID/GID 999; port 6379; `redis-server` and `redis-cli`; core Redis is ephemeral | Core Redis has no volume; Langfuse `lf-v4-redis` uses `/data` owned by 999, which differs from DHI 65532 |
+| Langfuse | `docker.io/langfuse/langfuse:4.101.0` | Image default non-root UID 1001; port 3000 | No local persistent volume; state lives in PostgreSQL, ClickHouse, Redis and MinIO |
+| Langfuse Worker | `docker.io/langfuse/langfuse-worker:4.101.0` | Image default non-root UID 1001 | Keep Web and Worker versions aligned |
+| ClickHouse | `docker.io/clickhouse/clickhouse-server:26.11.25` | Official image defaults to a root entrypoint that drops privileges; Compose runs it as UID/GID 1001 to remain non-root | Same path `/var/lib/clickhouse` and UID 1001 as DHI, same version; `lf-v4-clickhouse` is intended to be switchable |
+| PostgreSQL | `docker.io/library/postgres:19.0-trixie` | UID/GID 999; port 5432; persistent `/var/lib/postgresql`; bundled `psql`, `pg_dump`, `pg_isready` | Same image/digest and UID in both sets |
+| MinIO | `cgr.dev/chainguard/minio` (digest only) | Non-root Chainguard image; `pull_policy: missing` | Same image/digest in both sets; rolling upstream tags, archived upstream, Chainguard fork, AGPL-3.0 (confirm compliance before external service or distribution) |
+| Moonshot base | `docker.io/library/python:3.11-slim-trixie` | Multi-stage build and runtime base, non-root UID 65532 in Dockerfile | No persistent volume; build args follow `SOVEREIGNAI_IMAGES` |
+
+### DHI set (opt-in, `SOVEREIGNAI_IMAGES=dhi`)
+
+| Component | Locked tag | Runtime contract |
 | --- | --- | --- |
-| LiteLLM | `dhi.io/litellm:1.115.1-debian13` | Nonroot; port 4000; Python `/opt/litellm/bin/python` |
-| Ollama | `dhi.io/ollama:0.40.13-debian13` | Nonroot; `/usr/bin/ollama`; CPU; persistent `/home/ollama` |
-| vLLM | `dhi.io/vllm-openai:0.33.0-debian13` | Nonroot; `vllm serve`; NVIDIA/CUDA 13.0; Python `/opt/venv/bin/python`; cache `/home/nonroot/.cache` |
-| Redis | `dhi.io/redis:8.10.5-debian13` | UID/GID 65532, internal port 6379, redis-server and redis-cli, ephemeral counters |
-| PostgreSQL | `docker.io/library/postgres:19.0-trixie` | UID/GID 999; internal port 5432; persistent `/var/lib/postgresql`; bundled `psql`, `pg_dump`, and `pg_isready` |
+| LiteLLM | `dhi.io/litellm:1.115.1-debian13` | Nonroot UID 65532; port 4000; Python `/opt/litellm/bin/python`; entrypoint `/app/docker/prod_entrypoint.sh` |
+| Ollama | `dhi.io/ollama:0.40.13-debian13` | Nonroot 65532; `/usr/bin/ollama`; CPU profile; persistent `/home/ollama` (created with 65532 ownership in image) |
+| vLLM | `dhi.io/vllm-openai:0.33.0-debian13` | Nonroot UID/GID 65532; `vllm serve`; NVIDIA/CUDA 13.0; Python `/opt/venv/bin/python`; cache `/home/nonroot/.cache` |
+| Redis | `dhi.io/redis:8.10.5-debian13` | UID/GID 65532; port 6379; `redis-server` and `redis-cli`; core Redis is ephemeral |
+| Langfuse | `dhi.io/langfuse:4.101.0-debian13` | Nonroot UID 65532; port 3000 |
+| Langfuse Worker | `dhi.io/langfuse-worker:4.101.0-debian13` | Nonroot UID 65532 |
+| ClickHouse | `dhi.io/clickhouse-server:26.11.25-debian13` | Nonroot UID 1001; `/var/lib/clickhouse` |
+| PostgreSQL | `docker.io/library/postgres:19.0-trixie` | Shared with the official set |
+| MinIO | `cgr.dev/chainguard/minio` (digest only) | Shared with the official set |
+| Moonshot base | `dhi.io/python:3.11-debian13-dev` / `dhi.io/python:3.11-debian13` | DHI build and runtime stages selected by build args |
 
-The optional Langfuse overlay shares the above Redis and PostgreSQL images.
-Web and Worker use DHI 4.101.0-debian13, ClickHouse uses DHI 26.11.25-debian13.
-Their index digests and the updated Redis digest come from the Docker Hub DHI
-catalog. Langfuse runtime acceptance is pending. MinIO uses Chainguard outside
-DHI (ELS required). MinIO community upstream (`minio/minio` and `minio/mc`) is
-archived; this image is built from the Chainguard fork, so future fixes depend
-on Chainguard, and it is licensed under AGPL-3.0 (confirm compliance before
-external service or distribution). Chainguard publishes only rolling `latest`
-and `latest-dev` tags for MinIO, so `images.lock.env` pins its multi-platform
-index digest and `lf-minio` uses `pull_policy: missing`.
+### Volume compatibility when switching an existing installation
 
-Pinned index digests and their platform manifests for the updated images:
+Do not switch image sets on an installation with existing volumes unless the row says compatible. Mode selection never deletes, recreates or migrates volumes.
+
+| Volume / data | DHI | Official public | Direct switch |
+| --- | --- | --- | --- |
+| `postgres19-data`, `lf-v4-pg19` | PostgreSQL 19, UID 999 | Same image, UID 999 | Compatible |
+| `ollama-models` (shared or dedicated), `ollama-home` | Ollama 0.40.13, UID 65532, `/home/ollama` and `/models` | Ollama 0.40.13, UID 65532, same paths; launcher ensures `/home/ollama` ownership | Compatible; model store format and UID match |
+| `vllm-cache`, `vllm-*-cache` | UID 65532, `/home/nonroot/.cache` | UID 2000:0, `/home/vllm/.cache` | **Not compatible directly**; use a fresh cache volume and reprovision weights, or migrate ownership/content while stopped |
+| `sovereignai-l3` (`l3-serve`) | LiteLLM 65532, `/home/nonroot` | LiteLLM 65532, `/home/nonroot` | Compatible (both LiteLLM images use 65532) |
+| `lf-v4-redis` | Redis 65532, `/data` | Redis 999, `/data` | **Not compatible directly**; back up or recreate the volume (Redis holds transient coordination/queue data) |
+| `lf-v4-clickhouse` | ClickHouse 26.11.25, UID 1001, `/var/lib/clickhouse` | Same version, Compose UID 1001, same path | Compatible |
+| `lf-v4-minio` | Chainguard MinIO, same digest | Same image | Compatible |
+| Langfuse Web/Worker local state | No named local volume | No named local volume | Not applicable; durable state is in PostgreSQL, ClickHouse, Redis and MinIO |
+
+### Official-image runtime adjustments and limits
+
+Both sets keep the existing non-root, capability-drop, no-new-privileges, read-only (where already configured) and isolated-network controls. Where the official image differs, the stack adapts explicitly instead of relaxing those controls: the official Ollama image is started as 65532 after assigning `/home/ollama`; official ClickHouse is pinned to non-root UID 1001; official Redis is pinned to non-root UID 999; official vLLM uses its shipped non-root `2000:0` user; and every script takes Python and binary paths from the resolved image contract instead of hardcoding DHI paths. Official vLLM GPU execution, Langfuse runtime flows and the Moonshot image build have not been validated on this host; linux/amd64 was not run.
+
+Pinned official default index digests and their linux/amd64 and linux/arm64 platform manifests (checked anonymously against Docker Hub on 2026-12-27):
 
 | Image | Index digest | linux/amd64 | linux/arm64 |
 | --- | --- | --- | --- |
-| LiteLLM 1.115.1-debian13 | `sha256:67285ff3ec4d05ea660ab1205ec3ac481e3f106999378d490988bb996b75a7bc` | `sha256:98473a45629dc5f2a3d02d046cdba6ae6d7f6ca0ec7ce8d3e4fa0cbe80a2c9f5` | `sha256:90fa333c5605fa1ed100dd28aee7df006e14f8cc6b298d4a012501bfb9cd9f81` |
-| PostgreSQL 19.0-trixie | `sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8` | `sha256:d455254c50c665d80688ad9e17f061fcb1ce9c317a213ef8a3816022f10efd81` | `sha256:d6722b8662a98955c4eb365a393854d23568af3b2fc2d7ebfbbaaceddb013f12` |
-| MinIO (Chainguard) | `sha256:c993248207127cc1e7d551822093bfc1c23b11b23fa27dea9b97544de95571b7` | `sha256:5c811a8c8f15acb94880f795e5544b76ef25f83f091327d13be73709b016cf4f` | `sha256:57d7c649f5be16fb2d92662c03e1cb8143f12995cc33b78ef3e2361ed9b36f51` |
+| LiteLLM v1.115.1 | `sha256:77a5829661ef3bcf03ba661ce9e59668ceaab6e1d1dc6dc52b14811209c43110` | `sha256:be859705e1b49f799f86802aa8a0408cbe1c559b9d6c91dc2ddcf48a93ba0cc9` | `sha256:3b1cc78f5ddb949f25690ee0144ce07edf17505e285604890f288139c9e722e3` |
+| Ollama 0.40.13 | `sha256:b2f0122c476bc9fe7ce679d8bb4bd555351e25e2554eefb156f61cb0a89cf429` | `sha256:93c1376d651a9f1579ee40cc5763852f08b204466371e4bb64bca2a1d8d08e2d` | `sha256:44236782466e814af687b3adc04b1b3e4b4288459fc9272e66e8671d11968f82` |
+| vLLM v0.33.0 | `sha256:d825baf9ce4b1b6bfc5ecc7b79880c7e6748c65a72d697ce3d47607aafa84c6e` | `sha256:91ee972ab751fb7180bc71c175865e36b091686600dca783d52b2511399810b3` | `sha256:e3481489818d3e563cae517b84ab959cc8b69f85a9fbb771c189140131ffc65c` |
+| Redis 8.10.5 | `sha256:256d9cfd93d2dd3a200fce6c2b71937d7024548aae5902bf8a6d9c543f70e2a1` | `sha256:6e5e4298228a2a7a29f580de655dd5bc5c39d81303fcc13b2d20d66cd82b4fd1` | `sha256:6bbeb245fe71d7d75f4282b7f5c30de68c3d9961cc9655e734e6fb65b2911b97` |
+| Langfuse 4.101.0 | `sha256:4992628a2ba61e49224819c66a7de2aac7a0c7255ee51e1023ee492480ca0a47` | `sha256:2ef659faba46c8ed4c1851ccd492ecc50023a75c6dafbc0de7445735422a403a` | `sha256:51ca552addf619a44f6fbf315b9e36eec2c3c3d9a2b605b394fa65f8b91d457b` |
+| Langfuse Worker 4.101.0 | `sha256:870d9eda1a14f7667a13c2078a966a5968e932ac156f23651737d488a7729a85` | `sha256:b41f4057dcb135b8bacfe71991d8a8ccbb92641e018c1f7d17f494c4effafc98` | `sha256:6a00656c40edc48b425a4f17f9265e0f5ae27f794b3994b4e4658bf8276b7b8e` |
+| ClickHouse 26.11.25 | `sha256:4f474ff215a7c996cc6d780ec13d371fac5ebbd72a3109c20a355256cb685699` | `sha256:be390017488ced75c01a727ddc621d304340943b1887159933b1e01479110059` | `sha256:fc226b89666609cd349092e4d5f2026a32021557a86fc98d720bfcc632ea7ed5` |
+| Python 3.11-slim-trixie | `sha256:460ebf263e489b10d56154d7e3f4380623a3dbbb28c1c71d49a0a9766864801d` | `sha256:0601b079dbe4641570f9a6f8094aa12f927dca72f81bf7419fb32fd40184dbcb` | `sha256:9c504e2d8eba50b78e60b845f7d93fd7dc10017060e6a462ee09c020cf506876` |
+| PostgreSQL 19.0-trixie (shared) | `sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8` | `sha256:d455254c50c665d80688ad9e17f061fcb1ce9c317a213ef8a3816022f10efd81` | `sha256:d6722b8662a98955c4eb365a393854d23568af3b2fc2d7ebfbbaaceddb013f12` |
+| MinIO (Chainguard, shared) | `sha256:c993248207127cc1e7d551822093bfc1c23b11b23fa27dea9b97544de95571b7` | `sha256:5c811a8c8f15acb94880f795e5544b76ef25f83f091327d13be73709b016cf4f` | `sha256:57d7c649f5be16fb2d92662c03e1cb8143f12995cc33b78ef3e2361ed9b36f51` |
+
+DHI index digests are listed in `images.lock.env`; the five application digests and LiteLLM platform manifests are also recorded in the 2026-12-26 audit below. Every locked image in both sets provides linux/amd64 and linux/arm64 manifests; the sole tag-level exception is MinIO's digest-only Chainguard roll described above.
+
+Historical verification (DHI-only selection before the login-free default): LiteLLM, Ollama, and PostgreSQL startup, CPU inference, database migrations, virtual keys, persistence across container recreation, and logical database backup/restore were verified on linux/arm64 through Docker Desktop on 2026-11-21. vLLM GPU execution remains unverified. Multi-platform image availability does not imply GPU acceleration on every host.
+
+The 2026-12-26 DHI image update (LiteLLM 1.115.1-debian13, the refreshed PostgreSQL 19.0-trixie digest, and the pinned Chainguard MinIO digest) was independently checked on linux/arm64 through Compose rendering, `guardrails-check`, `kya-check`, `l3-check`, the full Python unit suite, and Trivy rescans; linux/amd64 was not scanned or run. The detailed audit below is retained as historical DHI verification and audit context; the current default is the official public set described above. On 2026-12-26, Docker's official public key verified the index signatures of the five locked DHI application digests (LiteLLM, Langfuse, Langfuse Worker, Redis, ClickHouse) by locked index digest; the signature proves Docker published the image and it was not modified, not that it has no vulnerabilities, and each digest change requires re-verification. PostgreSQL has SBOM/SLSA provenance but no signature was found (no cryptographic verification); see 镜像签名与来源证明 below. See the audit summary below and the [LiteLLM migration and rollback runbook](../../llmops/routing/litellm/MIGRATION-ROLLBACK.md).
+
+For updates, inspect the image manifests/runtime definition, review SBOMs, signatures/attestations and scan results, update exact digests, and run configuration tests plus live inference checks. Internal mirrors must preserve artifact digests and runtime contracts. DHI pulls require credentials; official public images pull anonymously. See [DHI usage](https://docs.docker.com/dhi/how-to/use/).
+
+Official runtime definitions: [LiteLLM](https://github.com/docker-hardened-images/catalog/blob/main/image/litellm/debian-13/1.yaml), [Ollama](https://github.com/docker-hardened-images/catalog/blob/main/image/ollama/debian-13/0.yaml), and [vLLM](https://github.com/docker-hardened-images/catalog/blob/main/image/vllm-openai/debian-13/0.33.yaml) (DHI). Official upstream sources: [LiteLLM](https://hub.docker.com/r/litellm/litellm), [Ollama](https://hub.docker.com/r/ollama/ollama), [vLLM](https://hub.docker.com/r/vllm/vllm-openai), [Redis](https://hub.docker.com/_/redis), [Langfuse](https://hub.docker.com/r/langfuse/langfuse), [ClickHouse](https://hub.docker.com/r/clickhouse/clickhouse-server).
 
 Historical verification: LiteLLM, Ollama, and PostgreSQL startup, CPU inference, database migrations, virtual keys, persistence across container recreation, and logical database backup/restore were verified on linux/arm64 through Docker Desktop on 2026-11-21. vLLM GPU execution remains unverified. Multi-platform image availability does not imply GPU acceleration on every host.
 
@@ -224,4 +279,4 @@ go version -m /tmp/minio-mc/usr/bin/mc
 
 ## Optional Moonshot connector
 
-The [evaluation image](../../evaluation/moonshot/Dockerfile) uses digest-pinned DHI Python 3.11 Debian 13 builder and runtime stages. Its build context excludes private deployment files. The image installs hashed binary dependencies and verifies the pinned upstream connector checksum. To update dependencies, regenerate the lock with the command recorded at the top of `requirements.txt`, review changes and build on target platforms. The one-shot service runs as 65532 on the internal evaluation network with a read-only root filesystem and temporary scratch space. See [usage](../../evaluation/moonshot/README.md).
+The [evaluation image](../../evaluation/moonshot/Dockerfile) uses digest-pinned Python 3.11 builder and runtime stages selected by build args: official `docker.io/library/python:3.11-slim-trixie` by default, or the DHI Python 3.11 Debian 13 images when `SOVEREIGNAI_IMAGES=dhi`. Its build context excludes private deployment files. The image installs hashed binary dependencies and verifies the pinned upstream connector checksum. To update dependencies, regenerate the lock with the command recorded at the top of `requirements.txt`, review changes and build on target platforms. The one-shot service runs as 65532 on the internal evaluation network with a read-only root filesystem and temporary scratch space. See [usage](../../evaluation/moonshot/README.md).

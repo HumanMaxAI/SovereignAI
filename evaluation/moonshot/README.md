@@ -46,7 +46,7 @@ moonshot (一次性容器) → evaluation 内网 → LiteLLM /v1 → Ollama 或 
 
 ## 单条连通性检查
 
-需先按[部署指南](../../deploy/compose/README.md)启动网关并准备好模型。已有部署需执行一次 `./llmops/stack.sh opc up -d --wait`，将网关接入新增的内部网络。首次构建需要联网获取 DHI、Python 包和上游连接器，可提前预构建。
+需先按[部署指南](../../deploy/compose/README.md)启动网关并准备好模型。已有部署需执行一次 `./llmops/stack.sh opc up -d --wait`，将网关接入新增的内部网络。首次构建需要联网获取锁定的 Python 基础镜像（默认官方公开镜像，免登录；`SOVEREIGNAI_IMAGES=dhi` 时为 DHI）、Python 包和上游连接器，可提前预构建。
 
 ```sh
 ./llmops/stack.sh opc build moonshot

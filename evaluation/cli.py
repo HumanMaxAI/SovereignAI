@@ -1,5 +1,6 @@
 """Shared operator entry point for evaluations and performance measurements."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -39,8 +40,11 @@ def main():
         args.remove("--lens")
     perf = action == "benchmark"
     if perf:
+        python = os.environ.get("LITELLM_PYTHON")
+        if not python:
+            sys.exit("Run through llmops/stack.sh so the image runtime path is resolved.")
         cmd = [str(STACK), profile, "exec", "-T", "litellm",
-               "/opt/litellm/bin/python", "/etc/sovereignai/benchmark.py"]
+               python, "/etc/sovereignai/benchmark.py"]
     else:
         cmd = [sys.executable, str(Path(__file__).parent / "moonshot/interface.py"), profile]
     if any(a in args for a in ("-h", "--help", "--export")):

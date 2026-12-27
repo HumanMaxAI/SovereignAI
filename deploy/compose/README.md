@@ -36,7 +36,7 @@ requested. No separate Compose project is needed for model downloads.
 ## Requirements
 
 - Docker Engine/Desktop with a running daemon and Compose 2.24 or newer for OPC, 2.24.4 or newer for the enterprise `!override` tag.
-- Access to `dhi.io`; authenticate with `docker login dhi.io`.
+- Network access to pull the locked images. The default set uses each project's official public images from Docker Hub and pulls anonymously; no registry login is required. Docker Hardened Images (DHI) are strongly recommended and require `docker login dhi.io`; see [Container images](#container-images).
 - POSIX shell and OpenSSL for configuration initialization. Host Python 3.12+ renders the catalogue with the standard library; the runtime probe uses container Python.
 - OPC: enough RAM for the selected model. The sample limits inference to 5500 MiB and the gateway to 2 GiB. This profile uses CPU inference, including on Apple Silicon through Linux containers; it does not accelerate inference on the Mac GPU.
 - Enterprise: a Linux NVIDIA GPU host, a driver compatible with the selected image's CUDA 13.0 requirement, and NVIDIA Container Toolkit configured for Docker. The full sample reserves four GPUs. Each worker has a 16 GiB host RAM limit and 2 GiB private shared memory. VRAM requirements depend on the model. Adjust capacity for the target hardware.
@@ -49,11 +49,26 @@ Run these commands from the repository root. Profiles use separate project names
 
 ```sh
 ./llmops/stack.sh init
-docker login dhi.io
 ./llmops/stack.sh opc config --quiet
 ```
 
 Initialization creates `deploy/compose/.env` with mode 0600 and independent random gateway/vLLM keys, database administrator/application passwords, and a stable LiteLLM encryption salt. It refuses to overwrite an existing file. Edit that file for model choice, capacities, port, and an optional gated-model token. Set `LLMOPS_ENV_FILE=/absolute/path/to/.env` for another installation.
+
+## Container images
+
+Default installations use each project's official public images, pinned by version and multi-platform OCI index digest (`linux/amd64` and `linux/arm64`), so no registry login is needed. Docker Hardened Images (DHI) are **strongly recommended**, especially for production and internet-connected hosts: they provide minimal hardened builds and non-root defaults, with signed index digests available for several components. DHI requires an authenticated pull. To use it:
+
+```sh
+docker login dhi.io
+export SOVEREIGNAI_IMAGES=dhi
+./llmops/stack.sh opc config --quiet
+```
+
+`SOVEREIGNAI_IMAGES` accepts `official` (default) or `dhi` and applies to every `stack.sh` entry: `l3-check`, `l3-serve`, `guardrails-check`, `kya-check`, all three OPC presets, and `enterprise`. `init` records the selected value in the private environment file; `SOVEREIGNAI_IMAGES` in the shell overrides the recorded value for that invocation. A DHI pull without a login stops early with a `docker login dhi.io` instruction. In default mode, startup prints one non-blocking line recommending DHI and showing how to switch.
+
+DHI is recommended because its images are intentionally minimal and hardened, not because the official images are known to be unsafe or because DHI has no vulnerabilities — those claims cannot be made. The tradeoff is an extra registry login and DHI-specific runtime paths or UIDs. Both image sets keep the same non-root, capability-drop and network-isolation controls where the existing stack applied them; [IMAGES.md](IMAGES.md) records the exact runtime contracts, multi-platform digests, and known official-image differences.
+
+Existing installations that already have an environment file without `SOVEREIGNAI_IMAGES` keep using DHI images rather than silently switching. The launcher prints how to record the choice or switch to official images. Existing data volumes are never removed or migrated automatically. Some volumes cannot be switched directly because the two image sets use different UIDs or cache paths; the compatibility table in [IMAGES.md](IMAGES.md) lists each case (notably vLLM caches and the Langfuse `lf-v4-redis` volume).
 
 Keys are injected into container environments, accessible to Docker administrators. Use the gateway master key only for administration and generate model-scoped virtual keys for applications. PostgreSQL stores gateway users, teams, virtual keys, and usage records; models remain configured in YAML. Monetary cost estimates require appropriate pricing for your local models. Do not share plain `config` or `docker inspect` output: it can contain credentials. Use `config --quiet` for validation.
 
@@ -61,7 +76,7 @@ Existing environment files from the database-free version can be upgraded with `
 
 `allow_requests_on_db_unavailable` remains false. The probe now requires connected database readiness and rejects database failures rather than treating them as authentication results. Already cached virtual-key decisions may remain usable during a database outage until LiteLLM's authentication cache expires.
 
-Image references come from [images.lock.env](images.lock.env), including the digest-pinned Chainguard MinIO image. An approved internal mirror can be configured through image-variable overrides in the private environment file; preserve the same digests and runtime contracts.
+Image references come from [images.lock.env](images.lock.env): official public images, opt-in DHI images, the shared PostgreSQL image, and the digest-pinned Chainguard MinIO image. The Moonshot evaluation image builds from the selected locked Python image. An approved internal mirror can be configured through image-variable overrides in the private environment file; preserve the same digests and runtime contracts.
 
 ## Model catalogue
 
@@ -113,7 +128,7 @@ Remove provisioning connectivity and start from cached artifacts:
 ```sh
 LLMOPS_ONLINE=1 ./llmops/stack.sh opc down
 ./llmops/stack.sh opc up -d --wait --wait-timeout 120
-./llmops/stack.sh opc exec -T litellm /opt/litellm/bin/python /etc/sovereignai/smoke.py
+./llmops/stack.sh opc smoke
 ```
 
 OPC startup checks the shared `sovereignai-ollama-models` volume and legacy
@@ -125,7 +140,7 @@ own registry keys. Run `./llmops/stack.sh opc up -d --wait` to apply selection.
 Startup does not download models. Explicit pulls write to the selected store.
 Models split across other volumes are not merged. Set `LLMOPS_MODEL_VOLUME` to
 a dedicated models-only volume to bypass legacy detection. Hosted runners use
-their own Docker engine. The selected DHI image is CPU-only. GPU acceleration requires a separately verified image/device overlay.
+their own Docker engine. This Compose profile uses CPU inference. GPU acceleration requires a separately verified image/device overlay.
 
 ## Enterprise host: vLLM + LiteLLM
 
@@ -135,10 +150,10 @@ Choose an approved model and set `VLLM_MODEL_REVISION` to its Hugging Face commi
 ./llmops/stack.sh enterprise config --quiet
 LLMOPS_ONLINE=1 ./llmops/stack.sh enterprise pull
 LLMOPS_ONLINE=1 ./llmops/stack.sh enterprise up -d --wait --wait-timeout 900
-LLMOPS_ONLINE=1 ./llmops/stack.sh enterprise exec -T litellm /opt/litellm/bin/python /etc/sovereignai/smoke.py
+LLMOPS_ONLINE=1 ./llmops/stack.sh enterprise smoke
 LLMOPS_ONLINE=1 ./llmops/stack.sh enterprise down
 ./llmops/stack.sh enterprise up -d --wait --wait-timeout 900
-./llmops/stack.sh enterprise exec -T litellm /opt/litellm/bin/python /etc/sovereignai/smoke.py
+./llmops/stack.sh enterprise smoke
 ```
 
 Initial startup downloads chat weights into `vllm-cache` and additional weights into per-worker cache volumes. Offline starts enable Hugging Face/Transformers offline mode and reuse that volume. Changing the model/revision requires provisioning again. Private shared memory is used instead of host IPC.
@@ -175,7 +190,7 @@ Check connectivity with `./llmops/stack.sh opc exec -T redis redis-cli -e ping`.
 
 Only LiteLLM publishes a loopback port. Inference has no host ports and uses an internal Docker network. `LLMOPS_ONLINE=1` adds a provisioning bridge to inference for downloads; remove it afterward. LiteLLM's gateway bridge also permits outbound traffic, so Compose networks are not a complete enterprise egress firewall. Container peers on a network and host administrators remain trusted.
 
-LiteLLM, Redis and inference run as UID/GID 65532; PostgreSQL and its initialization job use UID/GID 999. Core services drop Linux capabilities and prohibit new privileges; Langfuse and its backing services (`langfuse`, `lf-worker`, `lf-db`, `lf-redis`, `lf-clickhouse`, `lf-minio`) do not yet configure `cap_drop`, `no-new-privileges`, or `user` restrictions. Model/cache data uses named volumes. Telemetry is disabled through component settings; network isolation remains the stronger inference control. There is no required external model provider or cloud fallback.
+Core services run as non-root: LiteLLM and Ollama use UID/GID 65532 in both image sets; PostgreSQL and its initialization job use 999; Redis uses 65532 (DHI) or 999 (official); vLLM uses 65532 (DHI) or the official image's non-root `2000:0` user; ClickHouse uses 1001 in both sets. Core services drop Linux capabilities and prohibit new privileges. The Langfuse services (`langfuse`, `lf-worker`, `lf-db`, `lf-redis`, `lf-clickhouse`, `lf-minio`) still do not configure `cap_drop` or `no-new-privileges`; `lf-redis` and `lf-clickhouse` set explicit non-root users, while the others keep their image default users (official Langfuse images default to non-root UID 1001). Model/cache data uses named volumes. Telemetry is disabled through component settings; network isolation remains the stronger inference control. There is no required external model provider or cloud fallback.
 
 PostgreSQL is required and runs locally; no telemetry collector is required. Future required upper-layer services must also run as containers in the OPC profile. Stop workloads before consistent volume backups and protect Ollama's registry key material. Do not use `down --volumes` unless intentionally deleting models/data. A single machine remains one failure domain.
 
@@ -229,6 +244,24 @@ Replace `opc` with `enterprise` as needed. The smoke probe checks missing/invali
 If startup fails, check daemon availability, registry login, free RAM/VRAM, GPU toolkit/driver compatibility, and provisioned model artifacts. Use `config --quiet`, `ps`, and bounded logs before changing configuration.
 
 ## Recorded validation
+
+### 2026-12-27 login-free default image validation
+
+On linux/arm64, the default public image set (LiteLLM 1.115.1, Ollama 0.40.13,
+vLLM 0.33.0, Redis 8.10.5, Langfuse/Langfuse Worker 4.101.0, ClickHouse 26.11.25,
+PostgreSQL 19.0, and the Moonshot Python 3.11 base) was pinned to version tags
+and multi-platform OCI index digests. Registry manifests were checked with
+anonymous Docker Hub tokens and confirmed linux/amd64 and linux/arm64 manifests
+without using or changing local Docker credentials. In default mode,
+`guardrails-check`, `l3-check`, and `kya-check` passed with the same read-only or
+isolated-network, capability-drop, no-new-privileges and non-root settings used
+before; the DHI mode of the same three checks also passed. An isolated OPC
+minimal project started to healthy with its own project name, port and model
+volume, without downloading model weights, and its containers, network and
+volumes were removed afterward. The full Python unit suite passed, including
+mode resolution, legacy-environment handling and entry-script path checks.
+linux/amd64 was not run; GPU vLLM serving, Langfuse runtime flows, Moonshot
+image build and live model inference were not exercised in this validation.
 
 ### 2026-12-26 image update validation
 
@@ -291,6 +324,7 @@ Temporary acceptance containers, test volumes, keys, and private backups were re
 ## Official references
 
 - [Compose merge/path rules](https://docs.docker.com/compose/how-tos/multiple-compose-files/merge/) and [GPU reservations](https://docs.docker.com/compose/how-tos/gpu-support/)
+- [LiteLLM official image](https://hub.docker.com/r/litellm/litellm), [Ollama official image](https://hub.docker.com/r/ollama/ollama), [vLLM official image](https://hub.docker.com/r/vllm/vllm-openai), [Redis official image](https://hub.docker.com/_/redis), [Langfuse image](https://hub.docker.com/r/langfuse/langfuse), [ClickHouse official image](https://hub.docker.com/r/clickhouse/clickhouse-server), and [Python official image](https://hub.docker.com/_/python)
 - [DHI LiteLLM](https://hub.docker.com/hardened-images/catalog/dhi/litellm/guides), [DHI Ollama](https://hub.docker.com/hardened-images/catalog/dhi/ollama/guides), and [DHI vLLM](https://hub.docker.com/hardened-images/catalog/dhi/vllm-openai/guides) runtime contracts
 - [LiteLLM configuration](https://docs.litellm.ai/docs/proxy/configs), [Ollama provider](https://docs.litellm.ai/docs/providers/ollama), and [health endpoints](https://docs.litellm.ai/docs/proxy/health)
 - [PostgreSQL Docker Official Image](https://hub.docker.com/_/postgres), [LiteLLM database migrations](https://docs.litellm.ai/docs/proxy/database_migrations), and [virtual keys](https://docs.litellm.ai/docs/proxy/virtual_keys)
@@ -332,18 +366,22 @@ callback sends timing, status, opaque IDs, model name and token counts only.
 Errors omit exception details. Delivery is best effort without retry or durable
 buffering. Repeated provider response IDs share a trace. The callback uses OTLP/HTTP JSON and verifies results via Observations v2.
 The six Langfuse services (`langfuse`, `lf-worker`, `lf-db`, `lf-redis`,
-`lf-clickhouse`, `lf-minio`) currently do not configure `cap_drop`,
-`no-new-privileges`, or non-root `user` restrictions like the core services;
-keep them on internal networks and treat their hardening as a separate change.
-Run `docker login dhi.io` before the first pull. The Langfuse profile uses
-the same locked Redis and PostgreSQL images as the gateway, with dedicated
-storage. The PostgreSQL 19 volume is separate from previous PostgreSQL 18
-data. Migrate existing data via dump/restore before switching if needed.
+`lf-clickhouse`, `lf-minio`) currently do not configure `cap_drop` or
+`no-new-privileges` like the core services; keep them on internal networks and
+treat their hardening as a separate change. The default public Langfuse images
+need no registry login; DHI is strongly recommended via `SOVEREIGNAI_IMAGES=dhi`
+after `docker login dhi.io`. The Langfuse profile uses the same selected Redis
+and PostgreSQL images as the gateway, with dedicated storage. The PostgreSQL 19
+volume is separate from previous PostgreSQL 18 data. Migrate existing data via
+dump/restore before switching if needed. `lf-v4-redis` volumes cannot be
+switched directly between image sets because the Redis UID differs (65532 for
+DHI, 999 for official); back up or recreate that volume instead.
 Update Web and Worker together in images.lock.env. MinIO uses Chainguard outside
 DHI (ELS required); because Chainguard publishes only rolling tags, its
 multi-platform index digest is pinned in images.lock.env and `lf-minio` pulls it
 only when missing. Update that digest deliberately as a separate change.
-Registry access is required. Back up before updates and check database major
+Registry access is required for whichever image set is selected; official public
+images pull anonymously, while DHI needs a login. Back up before updates and check database major
 versions for migration requirements. Fresh lf-v4 volumes keep previous v3
 storage separate. Old traces are not migrated. The UI binds to loopback. It does not
 provide agent spans, audit retention or backups.
@@ -357,9 +395,9 @@ unset LLMOPS_LANGFUSE
 ```
 
 For a disposable live check, select **langfuse** in the manual **LLMOps
-container acceptance** workflow. It uses the existing DHI credentials, runs
-the OPC model locally on the runner, checks trace readback, then removes the
-test volumes. The default workflow leaves Langfuse disabled.
+container acceptance** workflow. It runs the OPC model locally on the runner,
+checks trace readback, then removes the test volumes. The default workflow
+leaves Langfuse disabled and uses the public images without registry login.
 
 After migration, `./llmops/stack.sh opc langfuse-cleanup` permanently removes
 unreferenced v3 Langfuse volumes and the retired v4 PostgreSQL 18 volume for

@@ -1,7 +1,11 @@
 #!/bin/sh
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
-. "$ROOT/deploy/compose/images.lock.env"
+ENV_FILE=${LLMOPS_ENV_FILE:-"$ROOT/deploy/compose/.env"}
+. "$ROOT/llmops/scripts/images.sh"
+sai_load_images "$ENV_FILE"
+sai_default_notice
+sai_require_dhi "$LITELLM_IMAGE" || exit 1
 case "$1" in
     l3-check)
         L3_ADMIN=$(python3 -c 'import secrets;print(secrets.token_urlsafe(32))')
@@ -16,7 +20,7 @@ case "$1" in
         ;;
     *) exit 2 ;;
 esac
-exec docker run --rm --read-only --tmpfs /tmp:rw,size=128m --cap-drop ALL --security-opt no-new-privileges \
+exec docker run --rm --read-only --tmpfs /tmp:rw,size=128m --user "$LITELLM_USER" --cap-drop ALL --security-opt no-new-privileges \
     -v "$ROOT/control-plane/tasks:/tasks:ro" -v "$ROOT/trust-engine:/trust:ro" \
     -e PYTHONPATH=/tasks:/trust -e L3_ADMIN -e HOME=/tmp "$@" \
-    --entrypoint /opt/litellm/bin/python "$LITELLM_IMAGE" "/tasks/$program"
+    --entrypoint "$LITELLM_PYTHON" "$LITELLM_IMAGE" "/tasks/$program"

@@ -45,9 +45,9 @@ This is a restore rehearsal, not a live recovery command. A valid archive/catalo
 
 The **LLMOps checks** workflow runs the complete unittest suite, real Compose configuration checks, Python compilation, and shell syntax checks on PRs and pushes to `main`, for Python 3.12 and 3.13. It needs no registry credentials, downloads no model, and starts no workload. Official checkout/setup actions are pinned by commit SHA and use read-only repository permissions.
 
-The separate **LLMOps container acceptance** workflow is manual (`workflow_dispatch`). An operator must configure repository secrets `DHI_USERNAME` and a read-only `DHI_TOKEN`, then dispatch a trusted revision. It runs on a fresh Ubuntu runner, generates isolated credentials and a unique project, provisions the OPC catalogue, removes inference download connectivity, runs the live smoke check, and rehearses backup/restore. Cleanup removes that test project's volumes and temporary files. It does not deploy to an operator's existing installation.
+The separate **LLMOps container acceptance** workflow is manual (`workflow_dispatch`). By default it runs the official public images on a fresh Ubuntu runner without registry credentials, generates isolated credentials and a unique project, provisions the OPC catalogue, removes inference download connectivity, runs the live smoke check, and rehearses backup/restore. Selecting the optional `images=dhi` input uses DHI instead; an operator must then configure repository secrets `DHI_USERNAME` and a read-only `DHI_TOKEN`. Cleanup removes that test project's volumes and temporary files. It does not deploy to an operator's existing installation.
 
-Only this explicit manual workflow receives DHI credentials. PR code never receives those secrets, and there is no `pull_request_target` workflow or production credential reuse. Required-merge-check branch rules and GPU acceptance remain outside this increment.
+Only this explicit manual workflow's DHI option receives DHI credentials. PR code never receives those secrets, and there is no `pull_request_target` workflow or production credential reuse. Required-merge-check branch rules and GPU acceptance remain outside this increment.
 
 Run the local checks with:
 

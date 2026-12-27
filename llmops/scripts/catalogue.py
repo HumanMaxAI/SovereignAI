@@ -76,6 +76,7 @@ def render(profile, catalogue, online):
         services["inference"] = {**worker_settings(online), "deploy": reservation(devices)}
     config = (ROOT / "llmops/routing/litellm/config.yaml").read_text()
     switch = "${OPC_RESPONSE_CACHE:-true}" if opc else "${ENTERPRISE_RESPONSE_CACHE:-false}"
+    vllm_cache = os.getenv("VLLM_CACHE_DIR", "/home/nonroot/.cache")
     guardrails = os.getenv("LLMOPS_GUARDRAILS", "0")
     if guardrails not in ("0", "1"):
         sys.exit("LLMOPS_GUARDRAILS must be 0 or 1")
@@ -120,7 +121,7 @@ def render(profile, catalogue, online):
             devices.extend(entry["gpus"])
             volume = "vllm-" + name + "-cache"
             volumes[volume] = {}
-            backend["volumes"] = [volume + ":/home/nonroot/.cache"]
+            backend["volumes"] = [volume + ":" + vllm_cache]
             services[service] = backend
             gateway["depends_on"][service] = {"condition": "service_healthy"}
             provider = "hosted_vllm" if kind == "rerank" else "openai"

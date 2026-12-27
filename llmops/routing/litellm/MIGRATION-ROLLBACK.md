@@ -1,7 +1,9 @@
 # LiteLLM 1.110.0 → 1.115.1 migration and rollback runbook
 
-This runbook covers the PostgreSQL-backed LiteLLM gateway upgrade from
-`dhi.io/litellm:1.110.0-debian13` to `dhi.io/litellm:1.115.1-debian13`.
+This DHI-specific runbook covers the PostgreSQL-backed LiteLLM gateway upgrade
+from `dhi.io/litellm:1.110.0-debian13` to `dhi.io/litellm:1.115.1-debian13`.
+The default deployment uses the official `docker.io/litellm/litellm:v1.115.1`
+image; select DHI with `SOVEREIGNAI_IMAGES=dhi` when following these DHI steps.
 It records the source check for the automatic destructive-migration switch,
 the manual backup/migration/rollback procedure, the isolated rehearsal script,
 and the 2026-12-26 rehearsal results.
@@ -114,7 +116,8 @@ locks the gateway environment in both `opc` and `enterprise` profiles.
    Record the dump size, SHA-256, and successful archive catalog check. Store a
    copy off the host together with the private environment file and stable
    `LITELLM_SALT_KEY`. Never restore over a running live database.
-3. Update `LITELLM_IMAGE` in `deploy/compose/images.lock.env` to the pinned new
+3. Update `DHI_LITELLM_IMAGE` (and the official `OFFICIAL_LITELLM_IMAGE` when
+   updating the default set) in `deploy/compose/images.lock.env` to the pinned new
    digest (already done by the image-update change) and ensure the Compose
    change from this task (`LITELLM_DISABLE_DESTRUCTIVE_MIGRATIONS: "true"` on
    the `litellm` service) is present. Confirm with `docker compose config` or
