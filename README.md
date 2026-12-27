@@ -113,3 +113,7 @@ See [architecture](docs/architecture.md), [deployment layout](deploy/README.md),
 ### Evaluation reports
 
 Open `reports/summary/<project>/<profile>/index.en.html` for the English report index. Each run includes English and Chinese HTML pages and a JSON record. The optional [Moonshot CyberSecEval sample](evaluation/moonshot/README.md) checks four prompts for target-word disclosure and reports per-case verdicts and token usage.
+
+## License
+
+SovereignAI is licensed under the [Apache License 2.0](LICENSE). This covers the code and documentation in this repository. Container images, models and datasets that it downloads or references keep their own licenses; for example, the MinIO image used by the optional Langfuse profile is AGPL-3.0. Check those terms before you redistribute them or offer them as a service.
