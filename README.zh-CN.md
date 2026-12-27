@@ -165,3 +165,7 @@ curl http://127.0.0.1:4000/v1/chat/completions \
 - [Compose 部署指南](deploy/compose/README.md)
 - [运维、备份与恢复演练](docs/llmops-operations.md)
 - [容器镜像策略](images/README.md)
+
+## 许可证
+
+SovereignAI 采用 [Apache License 2.0](LICENSE)，适用于本仓库中的代码和文档。它下载或引用的容器镜像、模型和数据集仍适用各自的许可证，例如可选的 Langfuse 配置所用的 MinIO 镜像是 AGPL-3.0。再分发或对外提供服务前，请先确认这些条款。
