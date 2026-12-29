@@ -1,4 +1,6 @@
+import os
 import secrets
+import subprocess
 import sys
 import tempfile
 import time
@@ -104,3 +106,50 @@ class TaskPolicy(unittest.TestCase):
                 self.run_op(self.agent, "execute", action=action)["reason"],
                 "inactive_policy",
             )
+
+
+class RunScriptIsolation(unittest.TestCase):
+    def launch(self, env):
+        with tempfile.TemporaryDirectory() as tmp:
+            bin_dir = Path(tmp)
+            stub = bin_dir / "docker"
+            stub.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\"\n")
+            stub.chmod(0o755)
+            environment = {
+                "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                "L3_ADMIN": "x" * 40,
+                **env,
+            }
+            completed = subprocess.run(
+                ["sh", str(ROOT / "control-plane/tasks/run.sh"), "l3-serve"],
+                env=environment,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            return completed.stdout.splitlines()
+
+    def test_defaults_keep_legacy_port_volume_and_bridge_network(self):
+        args = self.launch({})
+        self.assertIn("127.0.0.1:8093:8000", args)
+        self.assertIn("sovereignai-l3:/home/nonroot", args)
+        self.assertNotIn("--network", args)
+        self.assertNotIn("--name", args)
+
+    def test_isolated_name_and_network_are_optional(self):
+        args = self.launch(
+            {
+                "L3_PORT": "18093",
+                "L3_VOLUME": "sovereignai-week1-test-l3",
+                "L3_NETWORK": "sovereignai-week1-test-net",
+                "L3_NAME": "sovereignai-week1-test-l3",
+            }
+        )
+        self.assertIn("127.0.0.1:18093:8000", args)
+        self.assertIn("sovereignai-week1-test-l3:/home/nonroot", args)
+        self.assertEqual(
+            args[args.index("--network") + 1], "sovereignai-week1-test-net"
+        )
+        self.assertEqual(
+            args[args.index("--name") + 1], "sovereignai-week1-test-l3"
+        )
