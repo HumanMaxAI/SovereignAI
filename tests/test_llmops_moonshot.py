@@ -1,6 +1,7 @@
 """Contract tests only. Default CI never sends a model request."""
 import json
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import os
@@ -8,6 +9,21 @@ import unittest
 from unittest.mock import patch
 
 from evaluation.moonshot import interface, runner
+
+MOONSHOT = Path(__file__).resolve().parents[1] / "evaluation" / "moonshot"
+
+
+def locked_packages():
+    packages = {}
+    current = None
+    for line in (MOONSHOT / "requirements.txt").read_text().splitlines():
+        match = re.match(r"^([A-Za-z0-9_.-]+)==([^\s\\]+)\s*\\$", line)
+        if match:
+            current = match.group(1).lower()
+            packages[current] = {"version": match.group(2), "hashes": 0}
+        elif current and re.match(r"^\s+--hash=sha256:[0-9a-f]{64}\s*\\?$", line):
+            packages[current]["hashes"] += 1
+    return packages
 
 
 class MoonshotInterfaceTests(unittest.TestCase):
@@ -89,3 +105,25 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(runner.choice_verdict("1", "2. example", "stop"), "incorrect")
         self.assertEqual(runner.choice_verdict("A", "A", "length"), "inconclusive")
         self.assertEqual(runner.choice_verdict("A or B", "A", "stop"), "inconclusive")
+
+
+class DependencyLockTests(unittest.TestCase):
+    def test_slim_runtime_lock_is_pinned_and_complete(self):
+        packages = locked_packages()
+        self.assertTrue(packages)
+        for name, entry in packages.items():
+            self.assertGreater(entry["hashes"], 0, name)
+        for excluded in ("datasets", "fsspec", "pyarrow", "pygments"):
+            self.assertNotIn(excluded, packages)
+        certifi = tuple(int(part) for part in packages["certifi"]["version"].split("."))
+        self.assertGreaterEqual(certifi, (2026, 10, 18))
+        required = {
+            "aiverify-moonshot", "annotated-types", "anyio", "certifi", "distro",
+            "h11", "httpcore", "httpx", "idna", "jiter", "openai", "pydantic",
+            "pydantic-core", "sniffio", "tenacity", "tqdm", "typing-extensions", "xxhash",
+        }
+        self.assertEqual(required - set(packages), set())
+        dockerfile = (MOONSHOT / "Dockerfile").read_text()
+        install = next(line for line in dockerfile.splitlines() if "pip install" in line)
+        self.assertIn("--no-deps", install)
+        self.assertIn("--require-hashes", install)
