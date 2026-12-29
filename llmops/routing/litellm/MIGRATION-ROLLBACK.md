@@ -1,327 +1,146 @@
-# LiteLLM 1.110.0 → 1.115.1 migration and rollback runbook
+# LiteLLM 网关升级与回滚手册
 
-This DHI-specific runbook covers the PostgreSQL-backed LiteLLM gateway upgrade
-from `dhi.io/litellm:1.110.0-debian13` to `dhi.io/litellm:1.115.1-debian13`.
-The default deployment uses the official `docker.io/litellm/litellm:v1.115.1`
-image; select DHI with `SOVEREIGNAI_IMAGES=dhi` when following these DHI steps.
-It records the source check for the automatic destructive-migration switch,
-the manual backup/migration/rollback procedure, the isolated rehearsal script,
-and the 2026-12-26 rehearsal results.
+> **尚未用真实数据演练过。在用真实数据的副本完成演练之前，不得用于真实数据的升级。**
+>
+> 目前只用合成数据验证过：自动化测试，加上独立项目里的真实容器演练。
 
-## Scope and safety rules
+`upgrade.sh` 把网关从固定的旧镜像升级到固定的新镜像，需要时再退回去。它先停旧网关并做加密备份，核对过备份才迁移；回滚时把备份恢复到一个新项目，原项目和原数据卷都保留。
 
-- Every upgrade requires a verified logical backup before the gateway stops
-  writing, and rollback **must restore that backup**. Never point the 1.110.0
-  gateway at the already migrated 1.110.0 database/volume.
-- Serving gateway containers set both `DISABLE_SCHEMA_UPDATE=true` and
-  `LITELLM_DISABLE_DESTRUCTIVE_MIGRATIONS=true` (the latter is added in
-  `deploy/compose/compose.yaml` and asserted by `tests/test_llmops.py`).
-  The one-shot `litellm-migrate` job keeps `DISABLE_SCHEMA_UPDATE=false` and
-  runs the explicit Prisma migration before the new gateway starts.
-- Keep `LITELLM_SALT_KEY` identical across backup, migration, and rollback.
-  Changing it can make encrypted gateway data unreadable. Keep it with the
-  backup credentials, never in the dump or logs.
-- Use an isolated Compose project name, private environment file, loopback
-  port, and project-owned volumes for rehearsals. Do not touch another
-  installation's containers, volumes, network, or host port, do not run
-  `docker system prune`, and remove only resources you created.
-- Never print or commit credential values. Rehearsals use synthetic keys and
-  users only. Do not change Docker registry logins as part of a rehearsal.
+## 前提
 
-## Pinned images and prerequisites
+- 已有一个用固定旧镜像运行的项目。旧、新网关镜像和 PostgreSQL、Redis 镜像都已在本机，工具不拉取镜像；缺少任何一个都会在停网关之前拒绝。
+- 项目使用 DHI 镜像：环境文件写着 `SOVEREIGNAI_IMAGES=dhi`，或是没有这一行的旧安装。升级和回滚全程保持 DHI，不改环境文件。选了 `official` 的安装会被拒绝：它从 1.115.1 起步，没有对应的旧镜像，工具也不会替你换镜像。镜像选择见 [IMAGES.md](../../../deploy/compose/IMAGES.md)。
+- 有 Python 3.9 以上、`openssl` 和可用的 Docker。
+- 环境文件（默认 `deploy/compose/.env`）归当前用户所有，权限 `0600`。
+- `LLMOPS_AGENT` 和 `LLMOPS_LANGFUSE` 都是 `0`，否则会被拒绝；`LLMOPS_AGENT=1` 的升级路径尚未验证。`advanced`/`unified` 强制开启 `LLMOPS_AGENT=1`（连同 MCP 和 Langfuse），`standard` 选用工具时也会开启 `LLMOPS_AGENT=1`，因此不要用这些预设做本次升级；只有 `minimal`，或显式关闭 Agent 的 `custom` 调用保持 0。
+  Note that `advanced`/`unified` force `LLMOPS_AGENT=1` (along with MCP and Langfuse), and `standard` also enables tools and sets `LLMOPS_AGENT=1`.
+- `LLMOPS_MCP` 和 `LLMOPS_GUARDRAILS` 按项目原来的启动值导出。
+- 预留停机时间：从 `backup` 开始到 `upgrade` 成功，网关不可用。
 
-| Role | Pinned reference |
-| --- | --- |
-| Old gateway | `dhi.io/litellm:1.110.0-debian13@sha256:8bdd746eecced28bdda7147c577ec3219e45747ec373572cea4a5ed2178142a6` |
-| New gateway | `dhi.io/litellm:1.115.1-debian13@sha256:67285ff3ec4d05ea660ab1205ec3ac481e3f106999378d490988bb996b75a7bc` |
-| PostgreSQL | `docker.io/library/postgres:19.0-trixie@sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8` |
+## 备份范围：不含 Langfuse
 
-The `1.110.0-debian13` tag drifted after the baseline was recorded; always pull
-the old index digest instead of the tag. The rehearsal needs Docker with the
-Compose CLI, `curl`, `python3`, and `openssl`, plus enough disk space for both
-LiteLLM images and several copies of the database (PostgreSQL dump work is
-small; budget for image layers and the temporary volumes). DHI image pulls
-require the operator's existing login; the rehearsal script does not pull or
-change registry credentials and fails early if the pinned images are missing.
-This repository still pins PostgreSQL 19.0-trixie; changing PostgreSQL major
-version is a separate export/import procedure (`docs/postgresql-19.md`).
+- 备份和回滚只覆盖网关的 PostgreSQL 数据库（`<项目>_postgres19-data`），**不含** Langfuse 的四个数据卷（`<项目>_lf-v4-pg19`、`<项目>_lf-v4-redis`、`<项目>_lf-v4-clickhouse`、`<项目>_lf-v4-minio`）和 Langfuse 环境文件。Langfuse 按 [Langfuse 加固与升级手册](../../../deploy/compose/LANGFUSE-HARDENING.md) 单独备份、升级和回滚；不要把网关备份当成 Langfuse 备份。
+- 不要在回滚项目里启动 Langfuse，也不要对它使用 `unified` 或 `advanced`。新项目名会建出空的 `<回滚项目>_lf-v4-*` 卷，看起来像 Langfuse 数据丢失；原来的卷仍在原项目名下。
+- 原项目还有 `lf-v4-*` 卷时，`cleanup` 会拒绝执行，不删除任何东西。请先单独备份并处理好 Langfuse。
 
-## Source verification for `LITELLM_DISABLE_DESTRUCTIVE_MIGRATIONS`
+## 保管口令和密钥
 
-The following was read directly from the pinned LiteLLM images (read-only
-`/opt/litellm/bin/python` inside `docker run --rm --network none --read-only`):
+备份口令 `backup.pass` 和校验密钥 `hmac.key` 在首次备份时生成，默认放在 `<状态目录>/keys`。
 
-- `litellm/proxy/db/destructive_migrations.py:45` defines
-  `DEFAULT_QUIET_SECONDS = 3600`.
-- `destructive_migrations.py:115-117`: `quiet_seconds()` reads
-  `LITELLM_DESTRUCTIVE_MIGRATION_QUIET_SECONDS` (default 3600) and clamps it to
-  at least `PROXY_WORKER_LIVENESS_WINDOW_SECONDS` (180 seconds, from
-  `proxy_worker_heartbeat.py`).
-- `destructive_migrations.py:120-121`:
+- **丢失任意一个，备份就无法恢复，工具也找不回来。** 备份完成后，把两者分别抄存到两个安全的离线位置。
+- 不要和备份放在同一个目录或同一个归档里。工具会拒绝同目录和互相嵌套的布局。
+- 目录权限必须是 `0700`，文件必须是 `0600`，并且在仓库之外。
 
-  ```python
-  def destructive_migrations_enabled() -> bool:
-      return os.getenv("LITELLM_DISABLE_DESTRUCTIVE_MIGRATIONS", "").lower() not in ("1", "true")
-  ```
+## 升级
 
-  The default (unset or any other value) is enabled. `1` or `true` in any case
-  disables it.
-- `destructive_migrations.py:176-194`: `tick()` returns immediately when
-  `destructive_migrations_enabled()` is false. Otherwise it waits for the
-  quiet-window census, takes the advisory lock, applies each unapplied SQL file
-  from `litellm_proxy_extras/destructive_migrations`, and records its name in
-  `LiteLLM_DestructiveMigration`.
-- `litellm/proxy/proxy_server.py:11708-11724`: on startup the proxy beats the
-  worker heartbeat and calls `destructive_migration_runner.tick(prisma_client)`
-  immediately, then registers `beat_then_migrate` on an interval of
-  `PROXY_WORKER_HEARTBEAT_INTERVAL_SECONDS` (60 seconds), calling
-  `tick(prisma_client)` on every beat.
-- `DISABLE_SCHEMA_UPDATE` is only read by `should_update_prisma_schema()` in
-  `prisma_client.py:1399-1423` to gate Prisma schema updates. It does not gate
-  the destructive-migration runner; setting only `DISABLE_SCHEMA_UPDATE=true`
-  still leaves the destructive-migration tick enabled after the quiet window.
-- LiteLLM 1.115.1 ships one destructive SQL file,
-  `litellm_proxy_extras/destructive_migrations/20261210013000_restore_daily_team_spend_key.sql`.
-  If `LiteLLM_DailyTeamSpend_dimensions_key` exists it locks the table,
-  deduplicates/splits rows, drops that index, and ensures the unique index
-  `LiteLLM_DailyTeamSpend_team_id_date_api_key_model_custom_ll_key`. The
-  1.110.0 image has neither `destructive_migrations.py` nor that environment
-  variable. Prisma migration directories increase from 233 (1.110.0) to 286
-  (1.115.1), plus the single destructive SQL file (287 migration names in
-  total when counting `newest_migration.py`).
-- Related variable: `LITELLM_DESTRUCTIVE_MIGRATION_QUIET_SECONDS` only shortens
-  or lengthens the wait and cannot disable execution. Production leaves it at
-  the default 3600 and relies on
-  `LITELLM_DISABLE_DESTRUCTIVE_MIGRATIONS=true`.
+> **`LLMOPS_AGENT=1` 升级路径尚未验证，不要使用。** `advanced`/`unified` force `LLMOPS_AGENT=1` (along with MCP and Langfuse), and `standard` also enables tools and sets `LLMOPS_AGENT=1`; keep `LLMOPS_AGENT=0` for this upgrade.
 
-The Compose render test `test_database_is_private_and_migrations_gate_gateway_startup`
-locks the gateway environment in both `opc` and `enterprise` profiles.
-
-## Production upgrade procedure
-
-1. Record the current commit, image digest, and database size. Announce a
-   maintenance window; stop application traffic to the gateway. Do not use
-   `down --volumes`.
-2. Back up the database while PostgreSQL is running and the gateway is
-   stopped. Using the existing project (`opc` or `enterprise`):
-
-   ```sh
-   mkdir -p backups
-   ./llmops/stack.sh opc stop litellm
-   ./llmops/stack.sh opc up -d --wait postgres
-   ./llmops/stack.sh opc backup backups/litellm-before-1.115.1.dump
-   ./llmops/stack.sh opc restore-check backups/litellm-before-1.115.1.dump
-   ```
-
-   Record the dump size, SHA-256, and successful archive catalog check. Store a
-   copy off the host together with the private environment file and stable
-   `LITELLM_SALT_KEY`. Never restore over a running live database.
-3. Update `DHI_LITELLM_IMAGE` (and the official `OFFICIAL_LITELLM_IMAGE` when
-   updating the default set) in `deploy/compose/images.lock.env` to the pinned new
-   digest (already done by the image-update change) and ensure the Compose
-   change from this task (`LITELLM_DISABLE_DESTRUCTIVE_MIGRATIONS: "true"` on
-   the `litellm` service) is present. Confirm with `docker compose config` or
-   the render test that the serving gateway has the flag and the migrate job
-   has `DISABLE_SCHEMA_UPDATE=false`.
-4. Run the explicit migration job with the new image:
-
-   ```sh
-   ./llmops/stack.sh opc run --rm litellm-migrate
-   ```
-
-   Stop on a non-zero exit or migration error. Do not start the serving gateway
-   before the migration job exits successfully.
-5. Start the new gateway and verify:
-
-   ```sh
-   ./llmops/stack.sh opc up -d --wait --wait-timeout 180
-   ./llmops/stack.sh opc smoke
-   ```
-
-   Also probe `/health/readiness` without a key, authenticated admin endpoints
-   with the master key, and an existing virtual key for `/v1/models` and a
-   completion. Compare counts and rows for user, team, verification token,
-   spend log, and daily spend tables against the pre-upgrade snapshot. Confirm
-   `_prisma_migrations` increased as expected, `LiteLLM_DestructiveMigration`
-   has zero rows, no existing table or key column disappeared, and gateway logs
-   contain no destructive-migration application message. Keep the gateway on
-   trusted networks and confirm the gateway environment contains
-   `LITELLM_DISABLE_DESTRUCTIVE_MIGRATIONS=true` before serving.
-
-## Rollback procedure (restore the backup)
-
-Rollback is a database restore, not an image swap against the migrated volume.
-
-1. Stop the new gateway so no writer touches the migrated database:
-
-   ```sh
-   ./llmops/stack.sh opc stop litellm
-   ```
-
-   Preserve the migrated volume/database offline for investigation; do not let
-   the old image open it.
-2. Provision a **fresh** PostgreSQL 19 cluster/database owned by a newly
-   created `litellm` role (same non-superuser attributes as
-   `llmops/routing/litellm/postgres-init.sh`: `LOGIN NOSUPERUSER NOCREATEDB
-   NOCREATEROLE`). `pg_dump` contains one database, not cluster-wide roles; the
-   role must exist before restore.
-3. Restore the verified archive into the fresh database:
-
-   ```sh
-   pg_restore --role=litellm --no-owner --no-privileges --exit-on-error \
-     --single-transaction -d litellm < backups/litellm-before-1.115.1.dump
-   ```
-
-   Run `psql -c 'ANALYZE'`, then run the restore check and compare table list,
-   core columns, migration count, user/team/key rows, and spend counts with the
-   pre-upgrade snapshot. For a separate rehearsal project, use that project's
-   isolated PostgreSQL container/volume and connection details instead of the
-   production live database.
-4. Start the old 1.110.0 gateway (pinned digest) against the restored database
-   only, with `DISABLE_SCHEMA_UPDATE=true` and the original
-   `LITELLM_MASTER_KEY`/`LITELLM_SALT_KEY`. Verify readiness, admin auth,
-   existing virtual-key `/v1/models` auth, and one local completion. Keep the
-   old gateway isolated and loopback-only; do not expose it publicly.
-5. Remove the temporary rollback cluster and migrated copy only after the
-   recovery window closes. Never prune unrelated Docker resources.
-
-## Rehearsal script
-
-`llmops/routing/litellm/migration-rehearsal.sh` automates the isolated
-rehearsal end to end using a random suffix, self-owned network/volumes/
-containers, synthetic credentials, a local OpenAI-compatible stub, and a
-cleanup trap that removes only resources created by that run.
+`--project` 必填，没有默认值。每一步成功后会打印下一步的完整命令。
 
 ```sh
-# Pre-pull the three pinned images first (DHI login may be needed; the script does not pull).
-REHEARSAL_SUFFIX=$(openssl rand -hex 4) \
-  sh llmops/routing/litellm/migration-rehearsal.sh
+# 只读检查，不创建也不修改任何东西
+sh llmops/routing/litellm/upgrade.sh check --project <项目> --model-volume <模型卷>
+# 停旧网关，备份并核对
+sh llmops/routing/litellm/upgrade.sh backup --project <项目> --model-volume <模型卷>
+# 再次核对备份，迁移数据库，启动新网关
+sh llmops/routing/litellm/upgrade.sh upgrade --project <项目>
+# 核对迁移记录和新网关
+sh llmops/routing/litellm/upgrade.sh verify --project <项目>
 ```
 
-Optional environment overrides: `REHEARSAL_PORT` (defaults to an unused
-loopback port), `REHEARSAL_DESTRUCTIVE_QUIET_SECONDS` (default 180 for
-observation), `REHEARSAL_DESTRUCTIVE_OBSERVE_SECONDS` (default 210; set 0 to
-skip the wait), and the three image-reference variables. The script:
+`check` 和 `backup` 的可选参数（`backup` 会记住它们，后面不用重复）：
 
-1. Starts PostgreSQL 19.0-trixie on an owned volume, creates the non-superuser
-   `litellm` role and database owner, runs the 1.110.0 migration job, and
-   starts the 1.110.0 gateway.
-2. Creates a synthetic user, team, and virtual key through the LiteLLM admin
-   API, then makes three completions through the local stub to create spend
-   logs and daily team spend rows. Credential values never appear in output.
-3. Writes a pre-upgrade snapshot, runs `pg_dump -Fc` to a private temporary
-   file, records size/SHA-256/TOC entries, and stops the old gateway.
-4. Runs the 1.115.1 migration job, compares the pre-upgrade and migrated
-   snapshots (no removed tables/core columns, no changed user/team/key/spend
-   data), starts 1.115.1 with
-   `LITELLM_DISABLE_DESTRUCTIVE_MIGRATIONS=true`, verifies admin/virtual-key
-   auth and a completion, and observes the gateway past the shortened quiet
-   window. It confirms `LiteLLM_DestructiveMigration` stays empty, logs have
-   no destructive-migration application, and daily team spend indexes do not
-   change.
-5. Stops the new gateway, starts a second fresh PostgreSQL volume, restores
-   the dump with `pg_restore --role=litellm --no-owner --no-privileges
-   --exit-on-error --single-transaction`, verifies the restored snapshot
-   equals the pre-upgrade snapshot, starts the old 1.110.0 gateway on the
-   restored database, and rechecks admin and existing-virtual-key auth.
+| 参数 | 说明 |
+| --- | --- |
+| `--state-dir` | 状态目录，默认 `~/.local/state/sovereignai-l3-upgrade/<项目>`。不用默认值时，每一步都要带上 |
+| `--env-file` | 环境文件 |
+| `--backup-dir`、`--key-dir` | 备份目录和密钥目录，默认在状态目录下 |
+| `--passphrase-file`、`--hmac-key-file` | 改用已有的口令或密钥文件 |
+| `--model-volume` | 模型卷，默认取 `LLMOPS_MODEL_VOLUME`；工具不会删除它 |
+| `--upgrade-cidr`、`--rollback-cidr` | 项目使用固定网段时必填，两个不重叠的私有 `/24` |
+| `--rollback-port` | 回滚后旧网关的本机端口，默认自动选择，不能是 4000 |
 
-## Rollback risks and old-version advisories
+所有命令都支持 `--json`。没有跳过检查的参数。
 
-- Staying on or rolling back to LiteLLM 1.110.0 reintroduces critical
-  advisories fixed in 1.115.1, including `GHSA-pr9m-xfj5-j534` (unauthenticated
-  administrator access) and `GHSA-6g5v-v6mm-qqfv` (any virtual key can read
-  gateway credentials), plus high `GHSA-w3rf-r5cc-8jcg` (virtual key to admin
-  and container command execution). Trivy image counts do not include these
-  GitHub advisories. Use rollback only as a short-lived recovery step, keep the
-  old gateway isolated, and plan a re-upgrade quickly.
-- The old `1.110.0-debian13` tag has drifted; use only the recorded digest
-  `sha256:8bdd746e…`.
-- Restoring a backup discards all writes made after the backup. Archive and
-  restore only the `litellm` database; cluster roles are not in the dump.
-  A different `LITELLM_SALT_KEY` can make encrypted records unreadable.
-- Do not point old binaries at the migrated schema; missing/extra tables and
-  columns or newer migration records can break it. Do not reuse a migrated
-  database volume for rollback.
-- This runbook does not change the image vulnerability baselines; see
-  `deploy/compose/IMAGES.md` for unfixed package findings and signature and
-  provenance details.
+## 回滚
 
-## 2026-12-26 rehearsal results
+```sh
+sh llmops/routing/litellm/upgrade.sh rollback --project <项目>
+```
 
-**Environment and versions.** Rehearsal ran in an isolated `sai-mig-456d6765`
-project/network/volume/container set on linux/arm64 with Docker 29.10.2 and
-Compose v5.8.1, using synthetic credentials (not printed). Images were the
-three pinned digests in the table above. Both old and new LiteLLM pulls were
-already present and verified by digest; no Docker login was changed.
+- **还没开始迁移：** 只重新启动旧网关，不恢复备份，不改数据库。
+- **迁移已经开始（成功、失败或中断都算）：** 停止新网关，把备份恢复到新项目 `<项目>-rollback-<随机后缀>`，再启动旧网关。也可以用 `--rollback-project` 指定新项目名。
 
-**Flow and measured results.**
+备份之后写入的数据不会带回来。工具会比较两边的密钥、团队、用户、终端用户、Agent、组织、项目、成员、预算和权限：
 
-- Old 1.110.0 PostgreSQL 19.0-trixie became ready in 3s; old
-  migration job exited 0 in 16s (233 Prisma migration directories,
-  `_prisma_migrations` rows 233 all finished); old 1.110.0 gateway became
-  ready in 17s.
-- Synthetic data created through the admin API: 1 user (`synthetic-user-456d6765`,
-  `internal_user`), 1 team (`synthetic-team-456d6765`), 1 named virtual key
-  (`synthetic-key-456d6765`; value suppressed), plus LiteLLM's default user/
-  token rows. Three completions through the local stub succeeded with
-  `synthetic-ok` and usage 11/7 tokens each; the DB contained 3 spend-log
-  rows (prompt tokens 33, completion tokens 21, spend 0.000018), 1 daily team
-  spend row (0.000018), and 1 daily user spend row.
-- `pg_dump -Fc` backup: 305945 bytes, SHA-256
-  `8b80522cec3c7ff2c3f523428d0ae10e9a8f4917b64e33a9924ea62cbb982fd8`,
-  `pg_restore --list` TOC entries 572, mode 0600.
-  Old gateway stopped.
-- 1.115.1 migration job exited 0 in 24s. Pre/post snapshot diff:
-  `_prisma_migrations` 233 → 286 (all finished), `LiteLLM_DestructiveMigration`
-  created with 0 rows, schema tables added 23 and removed 0, core
-  columns added 11 and removed 0, all user/team/key/spend data rows
-  unchanged (spend logs 3|33|21|0.000018, daily team spend 1|0.000018, daily
-  user spend 1, key row alias/user/team unchanged).
-- 1.115.1 gateway ready in 14s with
-  `LITELLM_DISABLE_DESTRUCTIVE_MIGRATIONS=true` and
-  `LITELLM_DESTRUCTIVE_MIGRATION_QUIET_SECONDS=180` (minimum allowed). Admin
-  `/user/info` preserved the user email; the existing virtual key passed
-  `/v1/models` and a completion; the new completion produced spend logs
-  4|44|28|0.000023 (post-upgrade write, expected). In-process
-  `destructive_migrations_enabled()` returned `False`.
-- Observation for 210s past the 180s quiet window (the default production quiet
-  window is 3600s): live heartbeat rows 1, newest migration
-  `20261210090000_organization_budget_email`, `LiteLLM_DestructiveMigration`
-  rows 0, destructive-migration log hits 0, and `LiteLLM_DailyTeamSpend`
-  indexes unchanged.
-- Rollback: new gateway stopped; fresh PostgreSQL 19.0-trixie volume restored
-  from the backup in 3s; restored snapshot matched the
-  pre-upgrade snapshot exactly (including 233 old Prisma migrations and 3
-  spend logs). Old 1.110.0 gateway started on the restored database in
-  13s; admin auth, existing virtual-key `/v1/models`, and a
-  completion through the stub all succeeded. Total rehearsal time:
-  331s.
+- 备份后被停用、删除、提前过期或改了别名的密钥，被停用或删除的团队、终端用户、项目和 Agent，回滚后会自动保持停用。
+- 其他差异，以及备份后新建、回滚后会消失的条目，会列出来并停下（退出码 2）。**确认之前旧网关不会启动。**
 
-**Observation on the shipped destructive SQL.** In the 1.110.0 database that
-the rehearsal upgraded, `LiteLLM_DailyTeamSpend_dimensions_key` was absent and
-`LiteLLM_DailyTeamSpend_team_id_date_api_key_model_custom_ll_key` already
-existed (from earlier 1.110.0 migration `20260106155622_add_endpoint_to_daily_activity_tables`).
-On this direct-upgrade path the destructive SQL's guarded `DO` block returns
-and its `CREATE UNIQUE INDEX IF NOT EXISTS` is a no-op, so applying it would
-have mainly recorded the migration in `LiteLLM_DestructiveMigration`. The
-gateway flag is still required and verified disabled as defense in depth for
-any future or altered destructive migration and to keep automatic schema
-changes off entirely.
+核对清单后，用打印出的口令继续。**确认只表示接受这些差异，工具不会替你改数据**；需要保留的限制请在旧网关启动后立即重新设置。清单变化后，旧口令失效。
 
-**Not verified / limits of this rehearsal.**
+```sh
+sh llmops/routing/litellm/upgrade.sh rollback --project <项目> --confirm-pending <口令>
+```
 
-- The full default 3600s quiet window was not waited; the isolated rehearsal
-  shortened `LITELLM_DESTRUCTIVE_MIGRATION_QUIET_SECONDS` to the 180s minimum
-  and observed for 210s. We did not run an enabled-control destructive run to
-  avoid unnecessary destructive execution; source inspection, the in-process
-  flag result, the unchanged DB state after the shortened window, and the
-  Compose render assertion support the disabled path.
-- No real model provider or external paid inference was called; completions
-  used a local stub. Redis, Langfuse, guardrails runtime, L3 task flows, and
-  GPU/vLLM were out of scope. linux/amd64 was not run. DHI image signature
-  verification is recorded in `deploy/compose/IMAGES.md`; this rehearsal did
-  not repeat it.
+工具只启动网关、数据库和 Redis（开启 MCP 时还有 `clock` 和 `weather`），不启动模型服务。需要时用相同的镜像、端口、网段、环境文件和模型卷启动：
 
-**Cleanup.** The rehearsal trap removed only the `sai-mig-456d6765` containers,
-volumes, network, and temporary directory; no prune was used and no other
-project was touched.
+```sh
+SOVEREIGNAI_IMAGES=dhi LLMOPS_AGENT=0 LLMOPS_LANGFUSE=0 \
+LLMOPS_PROJECT_NAME=<回滚项目> LITELLM_IMAGE=<旧镜像> LITELLM_PORT=<回滚端口> \
+LLMOPS_ENV_FILE=<环境文件> LLMOPS_MODEL_VOLUME=<模型卷> LLMOPS_NETWORK_CIDR=<回滚网段，没有就去掉> \
+sh llmops/stack.sh opc up -d --wait --no-deps inference
+```
+
+`LITELLM_IMAGE` 只在 DHI 模式下、且写成带 digest 的 `dhi.io/litellm` 镜像时生效，并会打印提示。只在这一条命令里设置，不要长期导出。对回滚项目不要执行缺少它的 `up`：那会用新镜像迁移已恢复的旧数据库。
+
+旧镜像有已知安全漏洞。回滚后只在本机使用，断开外部代理，并尽快再次升级。
+
+### 再次升级
+
+把回滚项目当作 `--project`，从 `check` 重新开始。它会使用自己的状态目录，网关端口改回环境文件里的 `LITELLM_PORT`。如果项目有固定网段，`--upgrade-cidr` 填它现在的网段，`--rollback-cidr` 另选一个。
+
+## 清理旧项目
+
+`cleanup` 会永久删除原项目的容器、网络和数据卷，只在回滚完成后可用，工具不会自动执行。它要求当前项目的网关健康、数据库非空，并且给出当前项目的一份新备份；工具会实际解密核对。
+
+对回滚项目执行 `backup`，再执行 `upgrade` 和 `verify`（或用 `rollback` 只重启网关），然后：
+
+```sh
+sh llmops/routing/litellm/upgrade.sh cleanup --project <原项目> --current-project <当前项目> \
+  --backup-enc <备份>.dump.enc --backup-sha-file <备份>.sha256 --manifest <备份>.manifest.json \
+  --backup-pass-file <口令文件> --hmac-key-file <密钥文件>
+```
+
+备份文件、模型卷和其他项目的资源不会被删除。
+
+## 出错怎么办
+
+先运行 `check`。它会显示当前阶段和下一步命令，不改动任何东西。
+
+| 情况 | 处理 |
+| --- | --- |
+| `backup` 失败或中断 | 旧网关已停，数据库没有变化。重跑 `backup` |
+| 提示备份后数据有变化，或旧网关重新启动过 | 重跑 `backup` |
+| 提示还有其他数据库连接 | 断开该连接后重试 |
+| 迁移失败、中断，或工具被强制结束 | 运行 `rollback`。它会先停掉遗留的迁移容器 |
+| `verify` 失败 | 运行 `rollback` |
+| `rollback` 失败或中断 | 解决提示的问题后重跑，会从断点继续 |
+| 恢复目标不可用 | 加 `--rollback-project <另一个新名字>` 重跑 |
+| 备份、口令或密钥校验失败 | 放回正确的文件和权限。不要修改状态文件 |
+| 提示网关可能仍在运行 | 先手动停止提示中的项目网关，再重跑 |
+| `cleanup` 有残留 | 只处理列出的项目，然后重跑。不要使用 prune |
+
+被强制结束时，`<状态目录>/tmp` 里可能留下未加密的临时文件（权限 `0600`）；下一次执行 `backup`、`upgrade`、`verify`、`rollback` 或 `cleanup` 会先删除它。
+
+迁移日志在 `<状态目录>/logs`。已知密钥会被替换为 `[hidden]`，但日志仍可能含内部信息，不要外传。
+
+## 已知限制
+
+- 没有用真实数据、真实数据量和旧的加密字段验证过。
+- 只在 macOS arm64 上验证过，Linux 和 amd64 没有验证；也没有验证外部模型、GPU 和 enterprise 模式。
+- 只备份网关的 PostgreSQL 数据库，不含 Redis 缓存、模型文件和 Langfuse 数据。
+- `verify` 核对镜像、开关、健康状态、管理员登录和表结构，不发送真实模型请求。升级后请自己用一把现有密钥试一次调用。
+- 新网关带 `LITELLM_DISABLE_DESTRUCTIVE_MIGRATIONS=true`，工具会核对运行中的容器。合成数据演练只在缩短到 180 秒的等待窗口下观察了 210 秒，没有等满默认的 3600 秒。
+- MCP 服务器、模型、护栏和全局配置的改动不会在回滚时比较，会回到备份时的状态。
+- 升级或回滚期间不要绕过工具直接用 `stack.sh` 启动网关，否则可能触发迁移或写入数据。
+- 开启 MCP 时，`stack.sh up` 的 `-d -y`、`-dV`、`-dw`、`--no-deps=f` 写法会跳过自动注册；`up --help`、`--dry-run`、`--no-start` 可能先实际启动网关。

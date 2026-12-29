@@ -1,0 +1,501 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  background: #f4f7fb;
+  color: #16273e;
+  font:
+    14px -apple-system,
+    BlinkMacSystemFont,
+    "PingFang SC",
+    sans-serif;
+}
+h1,
+h3,
+p {
+  margin: 0;
+}
+h1 {
+  font-size: 26px;
+  line-height: 1.45;
+  letter-spacing: -0.5px;
+}
+h3 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 16px;
+  height: 32px;
+  margin-bottom: 12px;
+}
+small {
+  letter-spacing: 2px;
+  color: #728297;
+  font-weight: 600;
+}
+.brand,
+footer,
+header,
+.heading,
+nav button,
+.pending,
+.chart,
+.chart p {
+  display: flex;
+  align-items: center;
+}
+.brand {
+  gap: 10px;
+  letter-spacing: -0.7px;
+  font-size: 21px;
+  font-weight: 730;
+}
+.brand svg,
+.avatar,
+.icon {
+  display: grid;
+  place-items: center;
+  background: #007f74;
+  border-radius: 10px;
+  color: white;
+  width: 36px;
+  height: 36px;
+  padding: 6px;
+}
+.login {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  min-height: 100dvh;
+  background: white;
+}
+.login section {
+  background:
+    radial-gradient(#ffffff14 1px, transparent 1px) 0 0/22px 22px,
+    radial-gradient(ellipse at center, #105560, #102639 72%);
+  color: white;
+  display: grid;
+  place-content: center;
+  text-align: center;
+}
+.login .brand {
+  position: absolute;
+  top: 40px;
+  left: 44px;
+}
+.login p {
+  opacity: 0.75;
+  margin: 12px 0 32px;
+}
+.login form {
+  margin: auto;
+  width: min(380px, 85vw);
+}
+.login small {
+  color: #008577;
+}
+.login h1 {
+  margin-top: 12px;
+}
+.planes {
+  position: relative;
+  height: 325px;
+  width: 220px;
+  margin: auto;
+}
+.planes span {
+  position: absolute;
+  left: 0;
+  width: 220px;
+  height: 220px;
+  border: 2px solid #74f6de;
+  border-radius: 32px;
+  background: linear-gradient(120deg, #21d6bfab, #0c5b77ed);
+  transform: scaleY(0.54) rotate(45deg);
+  box-shadow:
+    8px 8px 0 #0b766f,
+    0 0 80px #02dbb72a;
+  display: grid;
+  place-items: center;
+}
+.planes span svg {
+  transform: rotate(-45deg);
+}
+.shell {
+  display: grid;
+  grid-template-columns: 218px minmax(0, 1fr);
+  min-height: 100dvh;
+}
+aside,
+header,
+article {
+  background: white;
+}
+aside {
+  position: sticky;
+  top: 0;
+  height: 100dvh;
+  border-right: 1px solid #e3e8ef;
+  display: flex;
+  flex-direction: column;
+  padding: 0 16px;
+}
+aside .brand {
+  height: 76px;
+  margin-left: 8px;
+}
+aside small {
+  margin: 25px 14px 12px;
+}
+nav button {
+  gap: 14px;
+  width: 100%;
+  height: 44px;
+  padding: 0 16px;
+  margin-bottom: 5px;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  color: #506178;
+  font: inherit;
+  cursor: pointer;
+}
+nav button:hover {
+  background: #f3f6fa;
+}
+nav .current {
+  font-weight: 600;
+  background: #e3f6f2;
+  color: #007b70;
+}
+footer {
+  margin-top: auto;
+  border-top: 1px solid #e6ebf3;
+  padding: 22px 12px;
+  gap: 12px;
+  color: #697991;
+  font-size: 12px;
+}
+footer b {
+  display: block;
+  font-size: 14px;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+  color: #20364a;
+}
+header,
+.heading {
+  justify-content: space-between;
+}
+header {
+  height: 64px;
+  padding: 0 32px;
+  border-bottom: 1px solid #e4eaf1;
+  font-size: 13px;
+  color: #63728a;
+}
+header b {
+  color: #26374f;
+}
+.avatar {
+  border-radius: 50%;
+  background: #daf2ed;
+  color: #007c70;
+  font-weight: 700;
+  height: 30px;
+  width: 30px;
+  margin-left: 10px;
+}
+main section {
+  max-width: 1536px;
+  margin: auto;
+  padding: 25px 32px 40px;
+}
+.heading {
+  margin-bottom: 22px;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.heading span:not(.ant-btn-icon, .ant-btn span),
+.metrics article > span:last-child,
+.pending div span,
+.donut {
+  font-size: 13px;
+  color: #73849a;
+}
+.heading h1 {
+  margin-bottom: 5px;
+}
+article {
+  padding: 18px 22px;
+  border-radius: 14px;
+  border: 1px solid #e5eaf1;
+  box-shadow: 0 2px 4px #25385403;
+  min-width: 0;
+}
+.metrics,
+.split {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 18px;
+  margin-bottom: 18px;
+}
+.metrics article {
+  color: #53657a;
+  font-weight: 500;
+}
+.icon {
+  float: right;
+  color: #00877c;
+  background: #e2f7f3;
+}
+.metrics article:nth-child(2) .icon {
+  color: #4778dd;
+  background: #ebf2ff;
+}
+.metrics article:nth-child(3) .icon {
+  color: #ce7c12;
+  background: #fff3df;
+}
+.metrics article:last-child .icon {
+  color: #7960ce;
+  background: #f0edff;
+}
+strong {
+  font-size: 30px;
+  line-height: 1.5;
+  display: block;
+  color: #16273e;
+  font-weight: 650;
+}
+.split {
+  grid-template-columns: 1fr 1.12fr;
+}
+.chart {
+  justify-content: space-evenly;
+  gap: 18px;
+  height: 180px;
+}
+.donut,
+.donut div {
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  align-content: center;
+  width: 158px;
+  height: 158px;
+}
+.donut div {
+  background: white;
+  width: 122px;
+  height: 122px;
+}
+.chart p {
+  width: 140px;
+  gap: 10px;
+  color: #5e7087;
+  margin: 9px 0;
+}
+.chart i,
+.badge:before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+.chart b,
+.pending b {
+  margin-left: auto;
+  color: #1c304a;
+}
+.pending:not(.badge) {
+  min-height: 60px;
+  gap: 14px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.pending + .pending:not(.badge) {
+  border-top: 1px solid #edf1f6;
+}
+.pending svg {
+  color: #648198;
+}
+.pending div span {
+  display: block;
+  font-weight: 400;
+}
+.pending b {
+  white-space: nowrap;
+}
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  border-radius: 6px;
+  background: #eef1f6;
+  color: #64758b;
+  white-space: nowrap;
+  padding: 3px 9px;
+}
+.badge:before {
+  width: 6px;
+  height: 6px;
+  background: currentColor;
+}
+.allowed,
+.active,
+.executed,
+.approved {
+  background: #e3f7ef;
+  color: #068362;
+}
+.blocked,
+.rejected,
+.revoked {
+  background: #fff0ef;
+  color: #c7434a;
+}
+.pending.badge,
+.approval_required {
+  background: #fff4db;
+  color: #ac6700;
+  min-height: 0;
+}
+.ant-btn-link {
+  padding-inline: 5px;
+}
+.ant-alert {
+  margin-bottom: 15px;
+}
+.ant-form button + button {
+  margin-left: 12px;
+}
+pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.7;
+}
+.ant-table td {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 1080px) {
+  .shell {
+    grid-template-columns: 176px minmax(0, 1fr);
+  }
+  aside {
+    padding: 0 8px;
+  }
+  .brand {
+    font-size: 17px;
+  }
+  .metrics,
+  .split {
+    gap: 10px;
+  }
+  main section {
+    padding: 18px;
+  }
+  article {
+    padding: 15px;
+  }
+  .chart p {
+    width: 104px;
+  }
+  .icon {
+    width: 28px;
+    height: 28px;
+    padding: 3px;
+  }
+}
+@media (max-width: 920px) {
+  .shell {
+    display: block;
+  }
+  aside {
+    height: auto;
+    position: static;
+    overflow: hidden;
+  }
+  aside .brand {
+    height: 54px;
+  }
+  aside small,
+  footer {
+    display: none;
+  }
+  nav {
+    display: flex;
+    overflow: auto;
+  }
+  nav button {
+    white-space: nowrap;
+    gap: 6px;
+    padding: 0 12px;
+    height: 38px;
+    width: auto;
+  }
+  header {
+    height: 48px;
+    padding: 0 16px;
+  }
+  .login {
+    display: flex;
+    flex-direction: column;
+  }
+  .login section {
+    height: 100px;
+  }
+  .login section > :not(.brand) {
+    display: none;
+  }
+  .login .brand {
+    position: static;
+  }
+  .login form {
+    margin: 60px auto;
+  }
+}
+@media (max-width: 740px) {
+  .metrics {
+    grid-template-columns: 1fr 1fr;
+  }
+  .split {
+    grid-template-columns: 1fr;
+  }
+  main section {
+    padding: 15px 12px;
+  }
+  .heading h1 {
+    font-size: 22px;
+  }
+  header > span:first-child {
+    font-size: 0;
+  }
+  header b {
+    font-size: 14px;
+  }
+  .chart {
+    gap: 8px;
+  }
+  .pending:not(.badge) {
+    gap: 8px;
+  }
+  .metrics article {
+    padding: 12px;
+  }
+  .heading {
+    flex-wrap: wrap;
+  }
+  .donut {
+    width: 140px;
+    height: 140px;
+  }
+  .donut div {
+    width: 108px;
+    height: 108px;
+  }
+  .chart p {
+    width: 94px;
+  }
+}

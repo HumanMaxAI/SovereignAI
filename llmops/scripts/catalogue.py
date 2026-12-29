@@ -59,6 +59,7 @@ def network_overrides(cidr, online, langfuse):
     names.extend(["lf-link", "lf-data", "lf-ui"] if langfuse else [None] * 3)
     if os.getenv("LLMOPS_MCP") == "1":
         names.extend(["tools", "agents", "weather-egress"])
+    names.append("l3-link")
     return {name: {"ipam": {"config": [{"subnet": str(subnet)}]}}
             for name, subnet in zip(names, block.subnets(new_prefix=28)) if name}
 

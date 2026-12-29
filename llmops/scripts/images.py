@@ -4,12 +4,17 @@ Default selection is each project's official public image (no registry login).
 ``SOVEREIGNAI_IMAGES=dhi`` selects Docker Hardened Images and requires
 ``docker login dhi.io``. Existing environment files without a recorded
 selection keep using DHI so upgrades never silently change images.
+
+In DHI mode an exported, digest-pinned ``LITELLM_IMAGE=dhi.io/litellm:...``
+overrides the locked gateway image. The rollback runbook relies on it to start
+the previous gateway version against a restored database.
 """
 from __future__ import annotations
 
 import argparse
 import os
 from pathlib import Path
+import re
 import shlex
 import sys
 
@@ -17,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[2]
 LOCK_FILE = ROOT / "deploy/compose/images.lock.env"
 DEFAULT_ENV_FILE = ROOT / "deploy/compose/.env"
 ALLOWED_MODES = ("official", "dhi")
+PINNED_DHI_LITELLM = re.compile(r"dhi\.io/litellm:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}")
 
 IMAGE_KEYS = (
     "LITELLM_IMAGE",
@@ -29,7 +35,7 @@ IMAGE_KEYS = (
     "MOONSHOT_BUILD_IMAGE",
     "MOONSHOT_RUNTIME_IMAGE",
 )
-SHARED_KEYS = ("POSTGRES_IMAGE", "MINIO_IMAGE")
+SHARED_KEYS = ("POSTGRES_IMAGE", "MINIO_IMAGE", "HAPROXY_IMAGE")
 
 # Runtime paths and users that differ between the official images and DHI.
 # Both modes keep non-root users, dropped capabilities and no-new-privileges.
@@ -176,6 +182,17 @@ def resolve(
         legacy = False
 
     resolved = resolve_images(mode, load_lock(lock_path))
+    pinned = environ.get("LITELLM_IMAGE", "")
+    if (
+        mode == "dhi"
+        and pinned != resolved["LITELLM_IMAGE"]
+        and PINNED_DHI_LITELLM.fullmatch(pinned)
+    ):
+        resolved["LITELLM_IMAGE"] = pinned
+        warnings.append(
+            f"LITELLM_IMAGE override in use: {pinned}. This is only for the "
+            "LiteLLM rollback procedure; unset LITELLM_IMAGE for normal operation."
+        )
     return {
         "mode": mode,
         "legacy": legacy,

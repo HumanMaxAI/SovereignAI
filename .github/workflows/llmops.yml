@@ -17,7 +17,7 @@ concurrency:
 jobs:
   contracts:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -34,6 +34,44 @@ jobs:
           docker compose version
           sh -n llmops/stack.sh
           sh -n llmops/routing/litellm/postgres-init.sh
-          python3 -m compileall -q llmops/scripts tests
+          sh -n control-plane/tasks/run.sh
+          sh -n scripts/week1/week1-isolated.sh
+          python3 -m compileall -q llmops/scripts tests control-plane/tasks
       - name: Run deployment and operations contracts
         run: python3 -m unittest discover -s tests -p 'test_llmops*.py' -v
+      - name: Run L3 task and revocation security checks
+        run: |
+          # The versions in the locked LiteLLM image, which runs this code.
+          python3 -m pip install --quiet httpx==0.28.1 fastapi==0.136.3
+          python3 -m unittest discover -s tests -p 'test_l3_tasks.py' -v
+
+  # Real containers from the public images: no registry login, so it is safe for
+  # pull requests. With CI set the tests fail, not skip, when Docker is missing.
+  l3-containers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      SOVEREIGNAI_IMAGES: official
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Pull the locked images
+        run: |
+          . deploy/compose/images.lock.env
+          docker pull --quiet "$OFFICIAL_LITELLM_IMAGE"
+          docker pull --quiet "$HAPROXY_IMAGE"
+      - name: Stand-in console files of a realistic size
+        run: |
+          mkdir -p control-plane/console/dist/assets
+          echo '<!doctype html>' > control-plane/console/dist/index.html
+          head -c 600000 /dev/zero > control-plane/console/dist/assets/app.js
+      - name: Start, stop, ownership, isolation and proxy rules
+        run: python3 -m unittest discover -s tests -p 'test_l3_stack.py' -v
+      - name: Revoke and disable under slow connections
+        run: python3 -m unittest discover -s tests -p 'test_l3_slow_connections.py' -v
+      - name: Revoke and disable under floods
+        run: python3 -m unittest discover -s tests -p 'test_l3_floods.py' -v

@@ -71,7 +71,8 @@ class Unified(unittest.TestCase):
         advanced = self.config("advanced")
         core = {"litellm", "inference", "redis", "postgres", "postgres-init", "litellm-migrate"}
         tools = {"mcp-agent", "clock", "weather"}
-        observability = {"langfuse", "lf-worker", "lf-db", "lf-minio", "lf-clickhouse", "lf-redis"}
+        observability = {"langfuse", "lf-worker", "lf-db", "lf-db-init", "lf-minio",
+                         "lf-minio-init", "lf-clickhouse", "lf-redis"}
         self.assertEqual(set(minimal["services"]), core)
         self.assertEqual(set(standard["services"]), core | tools)
         self.assertEqual(set(advanced["services"]), core | tools | observability)
@@ -103,6 +104,7 @@ class Unified(unittest.TestCase):
         docker = self.path / "docker"
         docker.write_text("""#!/bin/sh
 case "$1" in
+  info) exit 0 ;;
   volume) exit 0 ;;
   run) echo '{}' ;;
   ps) echo 'eee mcp-agent'; echo 'aaa clock'; echo 'bbb postgres'; echo 'ccc unrelated'; echo 'ddd lf-db' ;;
@@ -156,11 +158,11 @@ esac
         for net in ("tools", "agents", "lf-link"):
             self.assertIn(net, services["litellm"]["networks"])
             self.assertTrue(combined["networks"][net]["internal"])
-        self.assertEqual(len({n["ipam"]["config"][0]["subnet"] for n in combined["networks"].values()}), 11)
+        self.assertEqual(len({n["ipam"]["config"][0]["subnet"] for n in combined["networks"].values()}), 12)
         self.assertEqual(agent["networks"]["tools"], combined["networks"]["tools"])
 
     def test_setup_reuse_and_renewal(self):
-        servers, agents, keys = [], [], []
+        servers, agents, keys, revoked = [], [], [], []
         def api(path, data=None, key=None, **kwargs):
             if path == "/v1/mcp/server":
                 if data:
@@ -168,12 +170,24 @@ esac
                 return servers
             if path == "/v1/agents":
                 if data:
-                    agents.append(dict(data, agent_id="agent-1"))
+                    agents.append(dict(data, agent_id="agent-1", created_by="default_user_id"))
                     return agents[0]
                 return agents
+            if path == "/v1/agents/agent-1":
+                return agents[0]
             if path == "/key/generate":
                 keys.append(data)
                 return dict(data, key=f"test-{len(keys)}")
+            if path.startswith("/key/list?"):
+                return {"keys": [
+                    dict(k, token=manage.key_digest(f"test-{n}"))
+                    for n, k in enumerate(keys, 1)
+                    if "key_alias=" + k["key_alias"] + "&" in path
+                    and manage.key_digest(f"test-{n}") not in revoked
+                ]}
+            if path == "/key/delete":
+                revoked.extend(data["keys"])
+                return {"deleted_keys": data["keys"]}
             if path == "/mcp-rest/tools/list":
                 code = 401 if key == "expired" else 400
                 raise HTTPError(path, code, "", {}, io.BytesIO(b"x-litellm-trace-id"))
@@ -188,7 +202,316 @@ esac
             private.write_text("AGENT_ID=agent-1\nAGENT_KEY=expired\n")
             manage.setup()
             self.assertEqual(manage.settings(private)["AGENT_KEY"], "test-2")
+            self.assertEqual(revoked, [manage.key_digest("test-1")])
             servers[0]["url"] = "http://wrong"
             with self.assertRaises(SystemExit):
                 manage.setup()
             self.assertEqual(len(keys), 2)
+
+    def test_setup_reuses_recorded_agent_after_restart(self):
+        servers, db, listed, keys, patches = [], [], [], [], []
+
+        def api(path, data=None, key=None, **kwargs):
+            if path == "/v1/mcp/server":
+                if data:
+                    servers.append(dict(data, server_id=data["server_name"] + "-id"))
+                return servers
+            if path == "/v1/agents":
+                if data:
+                    if any(agent["agent_name"] == data["agent_name"] for agent in db):
+                        raise HTTPError(path, 409, "conflict", {}, io.BytesIO(b"conflict"))
+                    agent = dict(data, agent_id="agent-1", created_by="default_user_id")
+                    db.append(agent)
+                    listed.append(agent)
+                    return agent
+                return listed
+            if path == "/v1/agents/agent-1":
+                if not db:
+                    raise HTTPError(path, 404, "not found", {}, io.BytesIO(b"not found"))
+                if kwargs.get("method") == "PATCH":
+                    patches.append(data)
+                return db[0]
+            if path == "/key/generate":
+                keys.append(data)
+                return dict(data, key=f"test-{len(keys)}")
+            if path == "/mcp-rest/tools/list":
+                raise HTTPError(path, 400, "", {}, io.BytesIO(b"x-litellm-trace-id"))
+            self.fail(path)
+
+        private = self.path / "creds"
+        with patch.object(manage, "api", api), patch.object(manage, "private", private, create=True):
+            manage.setup()
+            first = private.read_text()
+            listed.clear()  # New gateway process: the in-memory registry is empty.
+            manage.setup()
+            self.assertEqual((len(db), len(keys)), (1, 1))
+            self.assertEqual(patches, [{}])
+            self.assertEqual(private.read_text(), first)
+
+    def test_setup_upgrade_reuses_recorded_agent_by_id(self):
+        permissions = {
+            server + "-id": tools for server, tools in manage.tools.items()
+        }
+        scope = {
+            "mcp_servers": list(permissions),
+            "mcp_tool_permissions": permissions,
+            "agents": [],
+        }
+        existing = {
+            "agent_id": "agent-1",
+            "agent_name": manage.name,
+            "agent_card_params": dict(manage.card),
+            "object_permission": scope,
+            "litellm_params": {
+                "make_public": False,
+                "require_trace_id_on_calls_by_agent": True,
+            },
+            "created_by": "default_user_id",
+            "enabled": True,
+        }
+        servers = [{"server_name": s, "url": u, "transport": "http", "server_id": s + "-id"}
+                   for s, u in manage.endpoints.items()]
+        keys, posts, patches = [], [], []
+
+        def api(path, data=None, key=None, **kwargs):
+            if path == "/v1/mcp/server":
+                return servers
+            if path == "/v1/agents":
+                if data:
+                    posts.append(data)
+                    raise HTTPError(path, 409, "conflict", {}, io.BytesIO(b"conflict"))
+                return []
+            if path == "/v1/agents/agent-1":
+                if kwargs.get("method") == "PATCH":
+                    patches.append(data)
+                return existing
+            if path == "/key/generate":
+                keys.append(data)
+                return dict(data, key="unused")
+            if path == "/mcp-rest/tools/list":
+                raise HTTPError(path, 400, "", {}, io.BytesIO(b"x-litellm-trace-id"))
+            self.fail(path)
+
+        private = self.path / "creds"
+        private.write_text("AGENT_ID=agent-1\nAGENT_KEY=old-key\n")
+        with patch.object(manage, "api", api), patch.object(manage, "private", private, create=True):
+            manage.setup()
+            self.assertEqual(posts, [])
+            self.assertEqual(patches, [{}])
+            self.assertEqual(keys, [])
+            self.assertEqual(private.read_text(), "AGENT_ID=agent-1\nAGENT_KEY=old-key\n")
+
+    def test_setup_does_not_treat_conflict_as_success(self):
+        permissions = {
+            server + "-id": tools for server, tools in manage.tools.items()
+        }
+        scope = {
+            "mcp_servers": list(permissions),
+            "mcp_tool_permissions": permissions,
+            "agents": [],
+        }
+        existing = {
+            "agent_id": "agent-1",
+            "agent_name": manage.name,
+            "agent_card_params": dict(manage.card),
+            "object_permission": scope,
+            "litellm_params": {
+                "make_public": False,
+                "require_trace_id_on_calls_by_agent": True,
+            },
+            "created_by": "default_user_id",
+            "enabled": True,
+        }
+        servers = [{"server_name": s, "url": u, "transport": "http", "server_id": s + "-id"}
+                   for s, u in manage.endpoints.items()]
+        keys, posts = [], []
+
+        def api(path, data=None, key=None, **kwargs):
+            if path == "/v1/mcp/server":
+                return servers
+            if path == "/v1/agents":
+                if data:
+                    posts.append(data)
+                    raise HTTPError(path, 409, "conflict", {}, io.BytesIO(b"conflict"))
+                return []
+            if path == "/v1/agents/agent-1":
+                return existing
+            if path == "/key/generate":
+                keys.append(data)
+                return dict(data, key="unused")
+            self.fail(path)
+
+        private = self.path / "creds"
+        with patch.object(manage, "api", api), patch.object(manage, "private", private, create=True):
+            with self.assertRaises(SystemExit):
+                manage.setup()
+            self.assertEqual(len(posts), 1)
+            self.assertEqual(keys, [])
+            self.assertFalse(private.exists())
+
+    def test_setup_rejects_mismatched_agent(self):
+        permissions = {
+            server + "-id": tools for server, tools in manage.tools.items()
+        }
+        scope = {
+            "mcp_servers": list(permissions),
+            "mcp_tool_permissions": permissions,
+            "agents": [],
+        }
+        base = {
+            "agent_id": "agent-1",
+            "agent_name": manage.name,
+            "agent_card_params": dict(manage.card),
+            "object_permission": scope,
+            "litellm_params": {
+                "make_public": False,
+                "require_trace_id_on_calls_by_agent": True,
+            },
+            "created_by": "default_user_id",
+            "enabled": True,
+        }
+        servers = [{"server_name": s, "url": u, "transport": "http", "server_id": s + "-id"}
+                   for s, u in manage.endpoints.items()]
+
+        def mismatch(mutator):
+            agent = dict(base)
+            agent["agent_card_params"] = dict(base["agent_card_params"])
+            agent["object_permission"] = {
+                **base["object_permission"],
+                "mcp_servers": list(scope["mcp_servers"]),
+                "mcp_tool_permissions": {k: list(v) for k, v in permissions.items()},
+                "agents": [],
+            }
+            agent["litellm_params"] = dict(base["litellm_params"])
+            mutator(agent)
+            listed = [agent] if agent["agent_name"] == manage.name else []
+            keys = []
+
+            def api(path, data=None, key=None, **kwargs):
+                if path == "/v1/mcp/server":
+                    return servers
+                if path == "/v1/agents":
+                    return listed
+                if path == "/v1/agents/agent-1":
+                    return agent
+                if path == "/key/generate":
+                    keys.append(data)
+                    return dict(data, key="unused")
+                self.fail(path)
+
+            private = self.path / "creds"
+            private.write_text("AGENT_ID=agent-1\nAGENT_KEY=old-key\n")
+            with patch.object(manage, "api", api), patch.object(manage, "private", private, create=True):
+                with self.assertRaises(SystemExit):
+                    manage.setup()
+                self.assertEqual(keys, [])
+                self.assertEqual(
+                    private.read_text(), "AGENT_ID=agent-1\nAGENT_KEY=old-key\n"
+                )
+
+        cases = [
+            lambda a: a.update(agent_name="another-agent"),
+            lambda a: a.update(created_by="another-user"),
+            lambda a: a.update(enabled=False),
+            lambda a: a["agent_card_params"].update(url="http://other:8080/"),
+            lambda a: a["litellm_params"].update(make_public=True),
+            lambda a: a["litellm_params"].update(require_trace_id_on_calls_by_agent=False),
+            lambda a: a["object_permission"].update(mcp_servers=[]),
+            lambda a: a["object_permission"]["mcp_tool_permissions"].pop("clock-id"),
+            lambda a: a["object_permission"]["mcp_tool_permissions"].update(
+                {"weather-id": ["utc_time"]}
+            ),
+            lambda a: a["object_permission"].update(agents=["agent-2"]),
+        ]
+        for mutator in cases:
+            with self.subTest(mutator=mutator):
+                mismatch(mutator)
+
+    def test_setup_rejects_duplicate_listed_agents(self):
+        scope = {
+            "mcp_servers": [],
+            "mcp_tool_permissions": {},
+            "agents": [],
+        }
+        servers = [{"server_name": s, "url": u, "transport": "http", "server_id": s + "-id"}
+                   for s, u in manage.endpoints.items()]
+        agent = {
+            "agent_id": "agent-1",
+            "agent_name": manage.name,
+            "agent_card_params": dict(manage.card),
+            "object_permission": scope,
+            "litellm_params": {
+                "make_public": False,
+                "require_trace_id_on_calls_by_agent": True,
+            },
+            "created_by": "default_user_id",
+            "enabled": True,
+        }
+
+        def api(path, data=None, key=None, **kwargs):
+            if path == "/v1/mcp/server":
+                return servers
+            if path == "/v1/agents":
+                return [agent, dict(agent, agent_id="agent-2")]
+            self.fail(path)
+
+        private = self.path / "creds"
+        with patch.object(manage, "api", api), patch.object(manage, "private", private, create=True):
+            with self.assertRaises(SystemExit):
+                manage.setup()
+            self.assertFalse(private.exists())
+
+    def test_setup_rejects_patch_response_drift_and_unenforced_trace_policy(self):
+        permissions = {
+            server + "-id": tools for server, tools in manage.tools.items()
+        }
+        scope = {
+            "mcp_servers": list(permissions),
+            "mcp_tool_permissions": permissions,
+            "agents": [],
+        }
+        base = {
+            "agent_id": "agent-1",
+            "agent_name": manage.name,
+            "agent_card_params": dict(manage.card),
+            "object_permission": scope,
+            "litellm_params": {
+                "make_public": False,
+                "require_trace_id_on_calls_by_agent": True,
+            },
+            "created_by": "default_user_id",
+            "enabled": True,
+        }
+        servers = [{"server_name": s, "url": u, "transport": "http", "server_id": s + "-id"}
+                   for s, u in manage.endpoints.items()]
+
+        for mode in ("drift", "accepted"):
+            with self.subTest(mode=mode):
+                keys = []
+                patched = dict(base, created_by="another-user") if mode == "drift" else base
+
+                def api(path, data=None, key=None, **kwargs):
+                    if path == "/v1/mcp/server":
+                        return servers
+                    if path == "/v1/agents":
+                        return []
+                    if path == "/v1/agents/agent-1":
+                        if kwargs.get("method") == "PATCH":
+                            return patched
+                        return base
+                    if path == "/key/generate":
+                        keys.append(data)
+                        return dict(data, key="unused")
+                    if path == "/mcp-rest/tools/list":
+                        return {"tools": []}
+                    self.fail(path)
+
+                private = self.path / f"creds-{mode}"
+                private.write_text("AGENT_ID=agent-1\nAGENT_KEY=old-key\n")
+                with patch.object(manage, "api", api), patch.object(manage, "private", private, create=True):
+                    with self.assertRaises(SystemExit):
+                        manage.setup()
+                    self.assertEqual(keys, [])
+                    self.assertEqual(
+                        private.read_text(), "AGENT_ID=agent-1\nAGENT_KEY=old-key\n"
+                    )

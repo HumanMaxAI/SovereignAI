@@ -7,7 +7,7 @@ ENV_FILE=${LLMOPS_ENV_FILE:-"$DEPLOY/.env"}
 . "$ROOT/llmops/scripts/images.sh"
 
 usage() {
-    echo "Usage: $0 {init|init-db|init-langfuse|guardrails-check|kya-check|l3-check|l3-serve} | {opc|enterprise} <docker compose arguments>" >&2
+    echo "Usage: $0 {init|init-db|init-langfuse|guardrails-check|kya-check|l3-check|l3-langfuse-check|l3-serve|l3-stop|l3-status} | {opc|enterprise} <docker compose arguments>" >&2
     echo "Operations: opc pull-chat | opc pull-models (online only) or {opc|enterprise} {doctor|smoke|eval [datasets|fetch ID|run ID [--download] [--limit N] [--lens]|lens RUN_ID|moonshot|performance|history|show RUN_ID] [--model ID] [--export]|benchmark [options]|backup <file>|restore-check <file>}" >&2
     echo "Run without arguments for the menu, or use opc {minimal|standard|advanced} [command]." >&2
     echo "Set LLMOPS_ONLINE=1 only while provisioning model artifacts." >&2
@@ -35,11 +35,37 @@ MENU
         esac
     done
 fi
-LF_SECRETS="DB REDIS CLICKHOUSE S3 AUTH SALT ENCRYPTION PASSWORD PUBLIC SECRET"
+LF_REQUIRED_SECRETS="DB REDIS CLICKHOUSE S3 AUTH SALT ENCRYPTION PASSWORD PUBLIC SECRET"
+LF_APP_SECRETS="DB_APP S3_APP"
+LF_SECRETS="$LF_REQUIRED_SECRETS $LF_APP_SECRETS"
+LF_VOLUMES="lf-v4-pg19 lf-v4-redis lf-v4-clickhouse lf-v4-minio"
+docker_required() {
+    if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
+        echo "Docker engine is unavailable; start Docker and retry. No files were changed." >&2
+        exit 1
+    fi
+}
+# Return 0 if the volume exists, 1 if Docker explicitly reports it does not
+# exist ("no such volume"/"No such volume"), and stop with a non-zero exit on
+# any other inspect error (permissions, daemon/context errors, unknown output)
+# so callers never treat an inspection failure as a fresh installation.
+volume_exists_or_die() {
+    if _vi_output=$(docker volume inspect "$1" 2>&1); then
+        return 0
+    fi
+    case $_vi_output in
+        *"no such volume"*|*"No such volume"*) return 1 ;;
+    esac
+    echo "Failed to inspect Docker volume $1; refusing to continue. No files were changed." >&2
+    if [ -n "$_vi_output" ]; then
+        printf '%s\n' "$_vi_output" >&2
+    fi
+    exit 1
+}
 MODE=$1
 shift
 case "$MODE" in
-    l3-check|l3-serve)
+    l3-check|l3-langfuse-check|l3-serve|l3-stop|l3-status)
         [ "$#" -eq 0 ] || usage
         exec sh "$ROOT/control-plane/tasks/run.sh" "$MODE"
         ;;
@@ -65,12 +91,80 @@ case "$MODE" in
         ;;
     init-langfuse)
         [ "$#" -eq 0 ] || usage
+        docker_required
+        if [ -L "$ENV_FILE.langfuse" ]; then
+            echo "Refusing to operate on a symlinked Langfuse environment file: $ENV_FILE.langfuse. Resolve the symlink or update its target explicitly and retry; no files were changed." >&2
+            exit 1
+        fi
+        # When no project name is supplied, check the default Compose project
+        # name as well: a lost environment file for an existing default install
+        # must never be replaced by freshly generated credentials.
+        lf_project=${LLMOPS_PROJECT_NAME:-${PROJECT:-sovereignai-opc}}
+        case "$lf_project" in
+            ''|*[!a-z0-9_-]*|[-_]*) echo "Invalid Langfuse Compose project name." >&2; exit 2 ;;
+        esac
+        if [ ! -f "$ENV_FILE.langfuse" ]; then
+            for v in $LF_VOLUMES; do
+                if volume_exists_or_die "${lf_project}_${v}"; then
+                    echo "Existing Langfuse volume ${lf_project}_${v} found, but $ENV_FILE.langfuse is missing." >&2
+                    echo "Refusing to generate new Langfuse credentials for existing volumes; restore the original environment file from backup or handle it manually per deploy/compose/LANGFUSE-HARDENING.md section 4.1." >&2
+                    exit 1
+                fi
+            done
+        fi
         if [ ! -e "$ENV_FILE" ]; then
             sh "$ROOT/llmops/stack.sh" init
         fi
         sai_load_images "$ENV_FILE"
         if [ -f "$ENV_FILE.langfuse" ]; then
-            echo "Reusing existing Langfuse credentials: $ENV_FILE.langfuse"
+            missing_required=
+            for name in $LF_REQUIRED_SECRETS; do
+                if ! grep -Eq "^LF_${name}=[^[:space:]#]+" "$ENV_FILE.langfuse"; then
+                    missing_required="$missing_required LF_$name"
+                fi
+            done
+            if [ -n "$missing_required" ]; then
+                echo "Missing required Langfuse credential(s) in $ENV_FILE.langfuse:${missing_required}." >&2
+                echo "Refusing to generate replacement secrets; restore them from backup or fix the file before retrying." >&2
+                exit 1
+            fi
+            missing=
+            for name in $LF_APP_SECRETS; do
+                if ! grep -Eq "^LF_${name}=[^[:space:]#]+" "$ENV_FILE.langfuse"; then
+                    missing="$missing $name"
+                fi
+            done
+            if [ -z "$missing" ]; then
+                chmod 600 "$ENV_FILE.langfuse"
+                echo "Reusing existing Langfuse credentials: $ENV_FILE.langfuse"
+                exit 0
+            fi
+            command -v openssl >/dev/null
+            umask 077
+            tmp=$(mktemp "${ENV_FILE}.langfuse.tmp.XXXXXX")
+            trap 'rm -f -- "$tmp"' EXIT
+            chmod 600 "$tmp"
+            {
+                cat "$ENV_FILE.langfuse"
+                if [ -s "$ENV_FILE.langfuse" ] &&
+                   [ "$(tail -c 1 "$ENV_FILE.langfuse" | wc -l | tr -d ' ')" = 0 ]; then
+                    printf '\n'
+                fi
+                for name in $missing; do
+                    value=$(openssl rand -hex 32)
+                    printf 'LF_%s=%s\n' "$name" "$value"
+                done
+            } > "$tmp"
+            for name in $LF_SECRETS; do
+                if ! grep -Eq "^LF_${name}=[^[:space:]#]+" "$tmp"; then
+                    echo "Failed to prepare Langfuse credentials; original file left unchanged." >&2
+                    exit 1
+                fi
+            done
+            chmod 600 "$tmp"
+            mv -f -- "$tmp" "$ENV_FILE.langfuse"
+            trap - EXIT
+            echo "Added missing Langfuse credentials:$missing ($ENV_FILE.langfuse)"
             exit 0
         fi
         umask 077
@@ -81,10 +175,12 @@ case "$MODE" in
                 printf 'LF_%s=%s\n' "$name" "$value"
             done > "$ENV_FILE.langfuse"
         )
+        chmod 600 "$ENV_FILE.langfuse"
         exit 0
         ;;
     init-db)
         [ "$#" -eq 0 ] || usage
+        docker_required
         [ -f "$ENV_FILE" ] || { echo "Run $0 init first." >&2; exit 1; }
         sai_load_images "$ENV_FILE"
         command -v openssl >/dev/null
@@ -100,6 +196,7 @@ case "$MODE" in
         ;;
     init)
         [ "$#" -eq 0 ] || usage
+        docker_required
         if [ -e "$ENV_FILE" ]; then
             echo "Environment file already exists; leaving it unchanged." >&2
             exit 1
@@ -132,7 +229,7 @@ case "$MODE" in
         echo "Created private environment file: $ENV_FILE"
         exit 0
         ;;
-    opc|enterprise) ;;
+    opc|enterprise) docker_required ;;
     *) usage ;;
 esac
 [ "$#" -gt 0 ] || usage
@@ -151,7 +248,44 @@ case "$MODE:$1" in
                 ;;
             advanced|unified)
                 export LLMOPS_MCP=1 LLMOPS_AGENT=1 LLMOPS_LANGFUSE=1
-                if [ "$1" = up ]; then sh "$ROOT/llmops/stack.sh" init-langfuse; fi
+                if [ "$1" = up ]; then
+                    lf_project=${LLMOPS_PROJECT_NAME:-"sovereignai-$MODE"}
+                    existing_volume=
+                    case "$lf_project" in
+                        ''|*[!a-z0-9_-]*|[-_]*) echo "Invalid Langfuse Compose project name." >&2; exit 2 ;;
+                    esac
+                    for v in $LF_VOLUMES; do
+                        if volume_exists_or_die "${lf_project}_${v}"; then
+                            existing_volume="$v"
+                            break
+                        fi
+                    done
+                    if [ -n "$existing_volume" ]; then
+                        if [ ! -f "$ENV_FILE.langfuse" ]; then
+                            echo "Existing Langfuse volume ${lf_project}_${existing_volume} found, but $ENV_FILE.langfuse is missing." >&2
+                            echo "Refusing to upgrade existing Langfuse volumes in place automatically." >&2
+                            echo "Back up the environment file and all four volumes first (deploy/compose/LANGFUSE-HARDENING.md section 4.1), then restore the original environment file or handle credentials manually and run:" >&2
+                            echo "  LLMOPS_LANGFUSE=1 ./llmops/stack.sh init-langfuse" >&2
+                            echo "  LLMOPS_LANGFUSE=1 ./llmops/stack.sh opc up -d --wait" >&2
+                            exit 1
+                        fi
+                        missing=
+                        for name in $LF_SECRETS; do
+                            if ! grep -Eq "^LF_${name}=[^[:space:]#]+" "$ENV_FILE.langfuse"; then
+                                missing="$missing LF_$name"
+                            fi
+                        done
+                        if [ -n "$missing" ]; then
+                            echo "Existing Langfuse volume ${lf_project}_${existing_volume} found, but $ENV_FILE.langfuse is missing:${missing}." >&2
+                            echo "Refusing to upgrade existing Langfuse volumes in place automatically." >&2
+                            echo "Back up the environment file and all four volumes first (deploy/compose/LANGFUSE-HARDENING.md section 4.1), then restore or prepare the credentials manually and run:" >&2
+                            echo "  LLMOPS_LANGFUSE=1 ./llmops/stack.sh init-langfuse" >&2
+                            echo "  LLMOPS_LANGFUSE=1 ./llmops/stack.sh opc up -d --wait" >&2
+                            exit 1
+                        fi
+                    fi
+                    sh "$ROOT/llmops/stack.sh" init-langfuse
+                fi
                 ;;
         esac
         ;;
@@ -183,14 +317,22 @@ case "${LLMOPS_MCP:-0}:${LLMOPS_AGENT:-0}" in
 esac
 # Compose 2.x expands required variables even for inactive profiles.
 # Validate generated credentials here without sourcing the file or logging values.
-if [ "${LLMOPS_LANGFUSE:-0}" = 1 ]; then
-    for name in $LF_SECRETS; do
-        if ! grep -Eq "^LF_${name}=[^[:space:]#]+" "$ENV_FILE.langfuse"; then
-            echo "Missing LF_$name in $ENV_FILE.langfuse. Check the Langfuse credentials." >&2
-            exit 1
+# Stop/down/ps must keep working with an older 10-key Langfuse environment file
+# (before init-langfuse adds the application credentials), so operators can
+# always stop running services; all other commands still require full keys.
+case "${1:-}" in
+    stop|down|ps) ;;
+    *)
+        if [ "${LLMOPS_LANGFUSE:-0}" = 1 ]; then
+            for name in $LF_SECRETS; do
+                if ! grep -Eq "^LF_${name}=[^[:space:]#]+" "$ENV_FILE.langfuse"; then
+                    echo "Missing LF_$name in $ENV_FILE.langfuse. Check the Langfuse credentials." >&2
+                    exit 1
+                fi
+            done
         fi
-    done
-fi
+        ;;
+esac
 ONLINE=${LLMOPS_ONLINE:-0}
 case "$ONLINE" in
     0|1) ;;
@@ -287,13 +429,75 @@ stop_extras() {
         case "$service" in
             mcp-agent|clock|weather)
                 if [ "$PRESET" = minimal ]; then set -- "$@" "$id"; fi ;;
-            langfuse|lf-worker|lf-db|lf-minio|lf-redis|lf-clickhouse)
+            langfuse|lf-worker|lf-db|lf-db-init|lf-minio|lf-minio-init|lf-redis|lf-clickhouse)
                 set -- "$@" "$id" ;;
         esac
     done <<EOF
 $running
 EOF
     if [ "$#" -gt 0 ]; then docker stop "$@"; fi
+}
+up_is_full_start() {
+    # Return success only for a full project `up` (no explicit service operands
+    # and no --no-deps). Explicit service starts must not trigger the implicit
+    # MCP litellm/clock/weather start or drop their flags.
+    shift
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --)
+                shift
+                [ "$#" -eq 0 ] && return 0 || return 1
+                ;;
+            --no-deps) return 1 ;;
+            --no-deps=*)
+                case "${1#--no-deps=}" in
+                    true|TRUE|True|1|yes|YES) return 1 ;;
+                    false|FALSE|False|0|no|NO) shift ;;
+                    *) return 1 ;;
+                esac
+                ;;
+            --attach|--exit-code-from|--no-attach|--pull|--scale|--timeout|--wait-timeout)
+                [ "$#" -ge 2 ] || return 1
+                shift 2
+                ;;
+            --attach=*|--exit-code-from=*|--no-attach=*|--pull=*|--scale=*|--timeout=*|--wait-timeout=*)
+                shift
+                ;;
+            -t)
+                [ "$#" -ge 2 ] || return 1
+                shift 2
+                ;;
+            -t*)
+                shift
+                ;;
+            --*)
+                shift
+                ;;
+            -?*)
+                _cluster=${1#-}
+                while [ -n "$_cluster" ]; do
+                    _char=${_cluster%"${_cluster#?}"}
+                    _cluster=${_cluster#?}
+                    case "$_char" in
+                        d) ;;
+                        t)
+                            if [ -n "$_cluster" ]; then
+                                _cluster=
+                            else
+                                [ "$#" -ge 2 ] || return 1
+                                shift
+                            fi
+                            ;;
+                        *) return 1 ;;
+                    esac
+                done
+                shift
+                ;;
+            -*) shift ;;
+            *) return 1 ;;
+        esac
+    done
+    return 0
 }
 if [ "$SOVEREIGNAI_IMAGE_MODE" = dhi ]; then
     case "$1" in
@@ -317,11 +521,15 @@ case "$1" in
     up|create|run)
         if [ "$MODE" = opc ]; then prepare_models; fi
         if [ "$1" = up ] && [ "${LLMOPS_MCP:-0}" = 1 ]; then
-            compose up -d --wait litellm clock weather
-            if [ "${LLMOPS_AGENT:-0}" = 1 ]; then
-                manage_mcp setup
+            if up_is_full_start "$@"; then
+                compose up -d --wait litellm clock weather
+                if [ "${LLMOPS_AGENT:-0}" = 1 ]; then
+                    manage_mcp setup
+                else
+                    manage_mcp servers
+                fi
             else
-                manage_mcp servers
+                echo "MCP auto-start skipped: MCP service registration, Agent key binding, and trace-ID check were not run because this 'up' used explicit services or --no-deps; run a full 'up' (without explicit services or --no-deps) if needed." >&2
             fi
         fi
         compose "$@"

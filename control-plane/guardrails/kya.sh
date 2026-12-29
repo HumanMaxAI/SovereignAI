@@ -29,7 +29,7 @@ LLMOPS_GUARDRAILS=1 LLMOPS_LANGFUSE=0 python3 "$ROOT/llmops/scripts/catalogue.py
         -v "$ROOT/control-plane/tasks:/tasks:ro" -v "$ROOT/trust-engine:/trust:ro" \
         -e HOME=/tmp -e PYTHONPATH=/checks:/hooks:/tasks:/trust -e LITELLM_LOCAL_MODEL_COST_MAP=True \
         -e DATABASE_URL -e LITELLM_SALT_KEY -e DISABLE_SCHEMA_UPDATE=false \
-        -e LITELLM_TELEMETRY=False -e RESPONSE_CACHE_ENABLED=false \
+        -e L3_TEST_EVIDENCE -e LITELLM_TELEMETRY=False -e RESPONSE_CACHE_ENABLED=false \
         --entrypoint "$LITELLM_PYTHON" "$LITELLM_IMAGE" -u /checks/check.py --kya
 
 # Resolve authenticated identities through active and revoked token records.

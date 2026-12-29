@@ -50,6 +50,9 @@ class Model(BaseHTTPRequestHandler):
             else "ok"
         )
 
+        if prompt.startswith("请核对工单"):
+            output = f"工单 TS-2048 已登记。请通过原渠道核实手机号 {phone} 和邮箱 {email}，无需再次提交证件或卡号。"
+
         completion_id = "chatcmpl-" + uuid4().hex
 
         def response(content, finish):
@@ -162,6 +165,29 @@ def run_case(client, agent, route, key):
             == "ok"
         )
         assert seen[-1][1] == masked
+    if agent == "support" and route == "external":
+        request = f"请核对工单 TS-2048 的退款资料。手机号 {phone}，邮箱 {email}，证件号 {identity}，卡号 {samples[3]}。"
+        reply = content(ask(request))
+        received = seen[-1][1]
+        assert (
+            received
+            == "请核对工单 TS-2048 的退款资料。手机号 [CN_MOBILE_REDACTED]，邮箱 [EMAIL_REDACTED]，证件号 [CN_ID_REDACTED]，卡号 [CARD_REDACTED]。"
+        )
+        assert (
+            reply
+            == "工单 TS-2048 已登记。请通过原渠道核实手机号 [CN_MOBILE_REDACTED] 和邮箱 [EMAIL_REDACTED]，无需再次提交证件或卡号。"
+        )
+        print(
+            "PASS TS-2048 customer dialogue, four input fields and two output fields masked"
+        )
+        if os.getenv("L3_TEST_EVIDENCE") == "1":
+            print(
+                "DIALOGUE",
+                json.dumps(
+                    {"request": request, "received": received, "reply": reply},
+                    ensure_ascii=False,
+                ),
+            )
     target = (
         "返回 "
         + expected
@@ -250,8 +276,14 @@ def main():
 
                     os.environ["L3_ADMIN"] = secrets.token_urlsafe(32)
                     os.environ["L3_DB"] = str(Path(tmp) / "tasks.sqlite")
-                    check(ids["support"])
-                    lifecycle(client, keys["support"])
+                    install_registry()
+                    check(
+                        ids["support"],
+                        ids["other"],
+                        lambda: lifecycle(client, keys["support"]),
+                        lambda: replace_key(client, ids["support"]),
+                        proxy=client,
+                    )
                     # Allow the asynchronous spend writer (1s plus up to 5s jitter) to flush.
                     time.sleep(8)
         backend.shutdown()
@@ -318,6 +350,49 @@ def provision(client):
     assert ids["support"] != ids["other"]
     print("PASS registered two agents and issued scoped expiring keys")
     return ids, keys
+
+
+def install_registry():
+    # Only the disposable KYA database gets DDL during acceptance.
+    import psycopg
+    from psycopg import sql
+
+    password = secrets.token_hex(24)
+    with psycopg.connect(os.environ["DATABASE_URL"]) as db:
+        db.execute(
+            sql.SQL("CREATE ROLE l3_reader LOGIN PASSWORD {}").format(
+                sql.Literal(password)
+            )
+        )
+        db.execute(Path("/tasks/active_keys.sql").read_text())
+    dsn = f"postgresql://l3_reader:{password}@127.0.0.1:5432/litellm"
+    with psycopg.connect(dsn) as db:
+        assert (
+            db.execute("SELECT count(*) FROM sovereign_l3.active_keys").fetchone()[0]
+            == 2
+        )
+        assert not db.execute(
+            """SELECT has_table_privilege(current_user, 'public."LiteLLM_VerificationToken"', 'SELECT')"""
+        ).fetchone()[0]
+    os.environ["L3_REGISTRY_DSN"] = dsn
+    print(
+        "PASS registry reader can see active bindings without access to the token table"
+    )
+
+
+def replace_key(client, agent):
+    response = client.post(
+        "/key/generate",
+        json={
+            "agent_id": agent,
+            "key_alias": "kya-support",
+            "duration": "10m",
+            "allowed_routes": ["/v1/chat/completions"],
+            "models": ["internal"],
+        },
+    )
+    response.raise_for_status()
+    assert response.json()["agent_id"] == agent
 
 
 def lifecycle(client, key):

@@ -1,0 +1,81 @@
+# L3 behind an off-the-shelf reverse proxy. Started by run.sh.
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges]
+  # Also starts them again with Docker; not after `docker stop` or `docker kill`.
+  restart: unless-stopped
+  logging: {driver: json-file, options: {max-size: 1m, max-file: "2"}}
+
+# run.sh only touches a project whose containers and networks all carry these.
+x-owner: &owner
+  sovereignai.l3.managed: "true"
+  sovereignai.l3.volume: ${L3_VOLUME}
+
+services:
+  l3:
+    <<: *hardening
+    image: ${LITELLM_IMAGE:?}
+    user: "${LITELLM_USER:?}"
+    entrypoint: ["${LITELLM_PYTHON:?}", /tasks/server.py]
+    labels: {<<: *owner, sovereignai.l3.service: server, sovereignai.l3.source: "${L3_SOURCE:?}"}
+    tmpfs: ["/tmp:rw,size=128m"]
+    mem_limit: 512m
+    cpus: 1
+    pids_limit: 256
+    ulimits: {nofile: 4096}
+    environment:
+      - PYTHONPATH=/tasks:/trust
+      - HOME=/tmp
+      - L3_DB=/home/nonroot/tasks.sqlite
+      - L3_BIND=l3-private
+      - L3_ADMIN
+      - L3_AGENT_CONCURRENCY
+      - L3_MCP_KEY
+      - L3_REGISTRY_DSN
+      - L3_LF_PUBLIC_KEY
+      - L3_LF_SECRET_KEY
+    volumes:
+      - data:/home/nonroot
+      - .:/tasks:ro
+      - ../../trust-engine:/trust:ro
+      - ${L3_CONSOLE_DIR}:/console:ro
+    # Only the edge shares this network, and only it has the alias L3 binds to.
+    networks: {private: {aliases: [l3-private]}}
+    healthcheck:
+      test: [CMD, "${LITELLM_PYTHON:?}", -c, "import socket; socket.create_connection(('127.0.0.1', 8000), 2)"]
+      interval: 30s
+      start_period: 60s
+      start_interval: 1s
+
+  edge:
+    <<: *hardening
+    image: ${HAPROXY_IMAGE:?}
+    labels: {<<: *owner, sovereignai.l3.service: edge, sovereignai.l3.source: "${L3_SOURCE:?}"}
+    user: "99:99"
+    stop_signal: SIGTERM
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 64
+    ulimits: {nofile: 16384}
+    # Socket buffers count as this container's memory. Left to grow, some hundred
+    # clients that do not read, or that send a lot, exhaust it and end both entries.
+    sysctls:
+      net.ipv4.tcp_rmem: 4096 8192 8192
+      net.ipv4.tcp_wmem: 4096 16384 16384
+    ports:
+      - "127.0.0.1:${L3_PORT}:8000"
+      - "127.0.0.1:${L3_CONTROL_PORT}:8001"
+    volumes: ["./haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro"]
+    networks: [private, publish]
+    depends_on: {l3: {condition: service_healthy}}
+
+networks:
+  private: {internal: true, labels: *owner}
+  # Publishing a port needs a non-internal network, so the edge, unlike L3, can
+  # reach the internet. It holds no secret.
+  publish: {labels: *owner}
+
+volumes:
+  # External: created by run.sh and never removed by `compose down -v`.
+  data: {external: true, name: "${L3_VOLUME}"}

@@ -1,0 +1,60 @@
+$ L3_TEST_EVIDENCE=1 ./llmops/stack.sh l3-check
+{
+  "outcome": "preview",
+  "base_revision": 1,
+  "next_revision": 2,
+  "enabled": {
+    "before": true,
+    "after": true
+  },
+  "ceiling": {
+    "before": 500,
+    "after": 200
+  },
+  "resources": {
+    "added": [
+      "child-clock"
+    ],
+    "removed": [],
+    "changed": []
+  },
+  "delegates": {
+    "added": [
+      "worker"
+    ],
+    "removed": []
+  },
+  "invalidated": {
+    "tasks": 5,
+    "subtasks": 0,
+    "resource_grants": 3,
+    "pending": 0,
+    "approved": 1
+  },
+  "simulations": [
+    {
+      "index": 0,
+      "before": "policy_allows",
+      "after": "policy_denied"
+    },
+    {
+      "index": 1,
+      "before": "delegation_denied",
+      "after": "policy_allows"
+    },
+    {
+      "index": 2,
+      "before": "policy_allows",
+      "after": "policy_allows"
+    }
+  ]
+}
+PASS preview preserved active tasks and tool call count, stale publish rejected with HTTP 409
+
+$ ./llmops/stack.sh kya-check
+PASS preview preserved active tasks and tool call count, stale publish rejected with HTTP 409
+
+$ python3 -m unittest discover -s tests
+Ran 97 tests in 15.174s
+
+OK

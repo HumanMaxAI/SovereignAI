@@ -4,7 +4,11 @@
 
 [模型部署资源索引](docs/model-resources.zh-CN.md) · [参数、权重大小与内存预算 CSV](docs/model-resources.csv)
 
+[L3 管理后台 · React + TypeScript](control-plane/console/README.md)
+
 [L3 本地委托、MCP 审批与审计](control-plane/tasks/README.md) · `./llmops/stack.sh l3-check`
+
+[L3 实测截图 · 对话脱敏、KYA 与 Langfuse 回读](docs/evidence/l3/README.md)
 
 ## What · 什么是主权 AI？
 

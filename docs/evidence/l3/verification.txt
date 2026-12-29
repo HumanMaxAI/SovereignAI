@@ -1,0 +1,44 @@
+$ python3 -m unittest discover -s tests
+Ran 92 tests in 16.604s
+
+OK
+
+$ L3_TEST_EVIDENCE=1 ./llmops/stack.sh kya-check
+PASS registered two agents and issued scoped expiring keys
+PASS support internal plaintext credentials blocked, normal + stream OK
+PASS TS-2048 customer dialogue, four input fields and two output fields masked
+DIALOGUE {"request": "请核对工单 TS-2048 的退款资料。手机号 13800000000，邮箱 probe@example.invalid，证件号 99000020000101001X，卡号 4111 1111 1111 1111。", "received": "请核对工单 TS-2048 的退款资料。手机号 [CN_MOBILE_REDACTED]，邮箱 [EMAIL_REDACTED]，证件号 [CN_ID_REDACTED]，卡号 [CARD_REDACTED]。", "reply": "工单 TS-2048 已登记。请通过原渠道核实手机号 [CN_MOBILE_REDACTED] 和邮箱 [EMAIL_REDACTED]，无需再次提交证件或卡号。"}
+PASS support external masked credentials blocked, normal + stream OK
+PASS other internal masked credentials blocked, normal + stream OK
+PASS other external masked credentials blocked, normal + stream OK
+PASS unbound internal masked credentials blocked, normal + stream OK
+PASS support failover masked credentials blocked, normal + stream OK
+PASS registry reader can see active bindings without access to the token table
+PASS clock, weather and documentation fixtures. Seven denials produced zero extra calls
+PASS upstream failure is reported without forwarding its body
+PASS tenant, owner, Agent, tool and amount checks
+PASS approval, rejection, argument binding, concurrent replay, cumulative cap
+PASS delegated MCP permission and cascading revocation after approval
+PASS chat key denied MCP access
+PASS missing trace and revoked key rejected
+PASS parent LiteLLM key deletion stops approved child refund
+PASS alias reuse cannot restore approval, rebind requires a new grant
+PASS gateway key deletion stops approved execution, reads, delegation and rotation
+PASS tenant-scoped root timeline, approvals and MCP evidence success
+PASS revocation, expiry, policy changes, identity disablement and audit
+PASS PostgreSQL matched 4 regular and 3 spoofed traces to key bindings
+
+$ ./llmops/stack.sh l3-langfuse-check
+PASS Langfuse readback 53a22e3699ac4e1d8c7f6a9cd09b3b2b l3.mcp.call TOOL input/output empty
+
+GET /api/public/v2/observations    (selected fields)
+{
+  "traceId": "53a22e3699ac4e1d8c7f6a9cd09b3b2b",
+  "id": "40fd396949ee49df",
+  "name": "l3.mcp.call",
+  "type": "TOOL",
+  "startTime": "2026-12-24T00:59:30.800Z",
+  "endTime": "2026-12-24T00:59:30.804Z",
+  "input": null,
+  "output": null
+}

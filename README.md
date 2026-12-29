@@ -4,7 +4,11 @@ English | [简体中文](README.zh-CN.md)
 
 [Model deployment index](docs/model-resources.md) · [Parameters, file sizes and memory estimates (CSV)](docs/model-resources.csv)
 
+[L3 management console · React + TypeScript](control-plane/console/README.md)
+
 [L3 local delegation, MCP approvals and audit (中文)](control-plane/tasks/README.md) · `./llmops/stack.sh l3-check`
+
+[L3 verification screenshots · chat masking, KYA and Langfuse](docs/evidence/l3/README.md)
 
 ## What is sovereign AI?
 
