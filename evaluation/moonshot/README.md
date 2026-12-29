@@ -6,6 +6,18 @@
 moonshot (一次性容器) → evaluation 内网 → LiteLLM /v1 → Ollama 或 vLLM
 ```
 
+## 依赖清单
+
+评测镜像只安装 [requirements.txt](requirements.txt) 中固定的精简运行时依赖：runner.py 实际只导入 Moonshot 的 `ConnectorEndpointArguments`、`Connector` 基类和官方 `openai-connector`，数据集下载与 SHA-256 校验在宿主机用标准库完成，不会加载 Moonshot 的数据集、CLI 或 Web 模块。因此不安装 `aiverify-moonshot` 声明但此路径未使用的 `datasets`、`fsspec`、`pyarrow`、`pygments` 及其依赖，既减少容器内未使用的组件，也避开这些包与 Moonshot 0.7.6 的版本上限冲突（Moonshot 版本不变，仍为 0.7.6）。Dockerfile 使用 `pip install --no-deps --require-hashes` 安装完整锁定清单，并在构建阶段导入全部锁定包；从清单中删掉必需包会直接使构建和 `tests/test_llmops_moonshot.py` 失败。
+
+如果 runner.py 以后使用其他 Moonshot 模块或第三方包，先把新增的包及其全部运行时依赖（固定版本）加入 [requirements.in](requirements.in)，并把它加入 Dockerfile 的构建期导入检查，再在 `evaluation/moonshot` 目录用文件头记录的命令重新生成锁定版本和哈希，不要手工修改哈希：
+
+```sh
+uv pip compile --python-version 3.11 --python-platform linux --generate-hashes --no-emit-index-url --no-deps requirements.in -o requirements.txt
+```
+
+`tests/test_llmops_moonshot.py` 同时检查锁定清单不含 `datasets`、`fsspec`、`pyarrow`、`pygments`，`certifi` 不低于 2026.10.18，且所有包固定版本并带哈希。
+
 ## Dataset catalog
 
 在仓库根目录运行。列出和预取数据无需启动 Docker 或初始化密钥。实际测试要求已启动的模型栈和最新评测镜像，首次使用或升级时执行 `./llmops/stack.sh opc build moonshot`。企业版将 `opc` 替换为 `enterprise`。
