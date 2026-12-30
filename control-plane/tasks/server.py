@@ -21,6 +21,7 @@ from http_limits import (
     MAX_API_BODY_BYTES,
     MAX_MCP_BODY_BYTES,
 )
+from launch import ADMIN_RULE_MESSAGE, valid_admin
 from mcp.server.mcpserver import MCPServer
 from mcp_gateway import invoke
 from pydantic import BaseModel, ConfigDict, Field
@@ -39,9 +40,9 @@ from telemetry import validate_config as validate_langfuse_config
 from timeline import timeline
 from volume_lock import VolumeLockError
 
-admin = os.environ["L3_ADMIN"]
-if len(admin) < 32:
-    raise RuntimeError("Set a random L3_ADMIN credential")
+admin = os.environ.get("L3_ADMIN", "")
+if not valid_admin(admin):
+    raise RuntimeError(ADMIN_RULE_MESSAGE)
 validate_langfuse_config()
 registry = (
     Registry(os.environ["L3_REGISTRY_DSN"]) if "L3_REGISTRY_DSN" in os.environ else None

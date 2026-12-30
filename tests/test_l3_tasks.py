@@ -204,6 +204,7 @@ def load_server_module(path, extra_env=None):
         for key, value in os.environ.items()
         if key
         not in (
+            "L3_ADMIN",
             "L3_REGISTRY_DSN",
             "L3_REGISTRY_PROJECT",
             "L3_AGENT_CONCURRENCY",
@@ -215,7 +216,11 @@ def load_server_module(path, extra_env=None):
     }
     env.update(L3_ADMIN=admin, L3_DB=str(Path(path) / "server-ledger.sqlite"))
     if extra_env:
-        env.update(extra_env)
+        for key, value in extra_env.items():
+            if value is None:
+                env.pop(key, None)
+            else:
+                env[key] = value
     spec = importlib.util.spec_from_file_location(
         f"l3_test_server_{secrets.token_hex(4)}",
         ROOT / "control-plane/tasks/server.py",
@@ -4825,6 +4830,159 @@ class EmergencyControlTests(unittest.TestCase):
                 self.assertNotIn(token, err)
         self.assertEqual(requests, [])
 
+    def _run_emergency_subprocess(self, payload, port):
+        program = (
+            "import sys; "
+            f"sys.path.insert(0, {str(ROOT / 'control-plane/tasks')!r}); "
+            "import emergency_control as module; "
+            f"module.BASE_URL = 'http://127.0.0.1:{port}'; "
+            "raise SystemExit(module.main())"
+        )
+        env = {
+            key: value
+            for key, value in os.environ.items()
+            if key.lower()
+            not in (
+                "http_proxy",
+                "https_proxy",
+                "all_proxy",
+                "no_proxy",
+            )
+        }
+        text = payload if isinstance(payload, str) else json.dumps(payload)
+        return subprocess.run(
+            [sys.executable, "-c", program],
+            input=text,
+            text=True,
+            capture_output=True,
+            timeout=15,
+            env=env,
+        )
+
+    def test_invalid_credentials_exit_2_without_echo_or_request(self):
+        port, requests = self._start_server([])
+        base = "SYNTHETIC-EMERGENCY-CREDENTIAL-0123456789"
+        cases = (
+            ("middle-lf", base[:12] + "\n" + base[12:]),
+            ("trailing-lf", base + "\n"),
+            ("middle-cr", base[:12] + "\r" + base[12:]),
+            ("trailing-cr", base + "\r"),
+            ("middle-crlf", base[:12] + "\r\n" + base[12:]),
+            ("trailing-crlf", base + "\r\n"),
+            ("nul", base[:12] + "\x00" + base[12:]),
+            ("tab", base[:12] + "\t" + base[12:]),
+            ("chinese", base[:12] + "中文" + base[12:]),
+            ("empty", ""),
+            ("none", None),
+            ("number", 12345),
+            ("list", [base]),
+        )
+        for label, token in cases:
+            with self.subTest(label=label):
+                result = self._run_emergency_subprocess(
+                    {
+                        "op": "revoke",
+                        "token": token,
+                        "body": {"task": "a" * 32},
+                    },
+                    port,
+                )
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, "")
+                self.assertEqual(
+                    result.stderr,
+                    emergency_control_module.CREDENTIAL_ERROR + "\n",
+                )
+                self.assertNotIn("Traceback", result.stderr)
+                output = result.stdout + result.stderr
+                for segment in re.split(r"[\s\x00-\x1f]+", base):
+                    if segment:
+                        self.assertNotIn(segment, output)
+                if isinstance(token, str) and token:
+                    self.assertNotIn(token, output)
+                if isinstance(token, str) and "中文" in token:
+                    self.assertNotIn("中文", output)
+        result = self._run_emergency_subprocess(
+            {"op": "revoke", "body": {"task": "a" * 32}}, port
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(
+            result.stderr, emergency_control_module.CREDENTIAL_ERROR + "\n"
+        )
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertEqual(requests, [])
+
+    def test_old_credentials_are_sent_as_is_and_stop_still_works(self):
+        tokens = [
+            "old",
+            "  old key  ",
+            "x" * 100,
+            "SYNTHETIC-EMERGENCY-TOKEN-VALUE",
+        ]
+        port, requests = self._start_server(
+            [(200, b'{"outcome":"allowed"}') for _ in tokens]
+        )
+        for token in tokens:
+            with self.subTest(token=token):
+                result = self._run_emergency_subprocess(
+                    {
+                        "op": "revoke",
+                        "token": token,
+                        "body": {"task": "a" * 32},
+                    },
+                    port,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('"allowed"', result.stdout)
+                self.assertNotIn("Traceback", result.stderr)
+                self.assertNotIn(token, result.stdout + result.stderr)
+        self.assertEqual(
+            [request["authorization"] for request in requests],
+            ["Bearer " + token for token in tokens],
+        )
+
+    def test_server_errors_do_not_echo_submitted_content_or_credential(self):
+        token = "SYNTHETIC-422-TOKEN-0123456789"
+        task = "SYNTHETIC-TASK-0123456789abcdef"
+        body = json.dumps(
+            {
+                "detail": [
+                    {
+                        "loc": ["body", "task"],
+                        "msg": "string_pattern_mismatch",
+                        "input": task,
+                    },
+                    {
+                        "loc": ["body", "token"],
+                        "msg": "bad",
+                        "input": token,
+                    },
+                ],
+                "echo": {"token": token, "task": task},
+            }
+        ).encode()
+        port, requests = self._start_server([(422, body)])
+        result = self._run_emergency_subprocess(
+            {"op": "revoke", "token": token, "body": {"task": task}}, port
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertNotIn("Traceback", result.stdout + result.stderr)
+        output = result.stdout + result.stderr
+        self.assertNotIn(token, output)
+        self.assertNotIn(task, output)
+        self.assertNotIn("input", output)
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(requests[0]["authorization"], "Bearer " + token)
+        port, requests = self._start_server(
+            [(200, json.dumps({"outcome": "allowed", "token": token}).encode())]
+        )
+        result = self._run_emergency_subprocess(
+            {"op": "revoke", "token": token, "body": {"task": task}}, port
+        )
+        self.assertEqual(result.returncode, 0)
+        self.assertNotIn(token, result.stdout + result.stderr)
+
 
 class ServiceConfigTests(unittest.TestCase):
     def _write_fake_docker(self, tmp_path, script):
@@ -5009,6 +5167,7 @@ class ServiceConfigTests(unittest.TestCase):
             for key, value in os.environ.items()
             if key
             not in (
+                "L3_ADMIN",
                 "L3_REGISTRY_DSN",
                 "L3_REGISTRY_PROJECT",
                 "L3_MCP_KEY",
@@ -5034,7 +5193,11 @@ class ServiceConfigTests(unittest.TestCase):
             LLMOPS_ENV_FILE=str(tmp_path / ".env"),
         )
         if env_extra:
-            env.update(env_extra)
+            for key, value in env_extra.items():
+                if value is None:
+                    env.pop(key, None)
+                else:
+                    env[key] = value
         started = time.monotonic()
         result = subprocess.run(
             [shell, str(ROOT / "control-plane/tasks/run.sh"), "l3-serve"],
@@ -5124,6 +5287,289 @@ class ServiceConfigTests(unittest.TestCase):
                     env_extra={"SOVEREIGNAI_IMAGES": "dhi", **env},
                 )
                 self.assertTrue(lines)
+
+    ADMIN_RULE_MESSAGE = (
+        "L3_ADMIN must have at least 32 visible ASCII characters (0x21 to 0x7E); "
+        "nothing was changed"
+    )
+
+    def _bad_admin_values(self):
+        return (
+            ("unset", None),
+            ("empty", ""),
+            ("31x", "x" * 31),
+            ("32-chinese", "中" * 32),
+            ("32x-trailing-lf", "x" * 32 + "\n"),
+            ("leading-space", " " + "SYNTHETIC-SPACE-" + "x" * 20),
+            ("middle-space", "SYNTHETIC" + " " + "x" * 30),
+            ("trailing-space", "SYNTHETIC-SPACE-" + "x" * 20 + " "),
+            ("tab", "SYNTHETIC\t" + "x" * 30),
+            ("cr", "SYNTHETIC\r" + "x" * 30),
+            ("cjk-mixed", "SYNTHETIC-" + "x" * 20 + "中" + "x" * 7),
+        )
+
+    def _good_admin_values(self):
+        return (
+            ("32x", "x" * 32),
+            ("visible-ascii", "".join(chr(c) for c in range(0x21, 0x41))),
+            ("token_urlsafe", secrets.token_urlsafe(32)),
+        )
+
+    def _serve_env(self, tmp_path, env_extra=None):
+        env = {
+            key: value
+            for key, value in os.environ.items()
+            if key
+            not in (
+                "L3_ADMIN",
+                "L3_REGISTRY_DSN",
+                "L3_REGISTRY_PROJECT",
+                "L3_MCP_KEY",
+                "L3_LF_PUBLIC_KEY",
+                "L3_LF_SECRET_KEY",
+                "L3_AGENT_CONCURRENCY",
+                "L3_NAME",
+                "L3_NETWORK",
+                "L3_PROXY_MAX_RESTARTS",
+                "L3_PROXY_RESTART_DELAY_SECONDS",
+                "L3_DOCKER_PS_TIMEOUT",
+                "LANGFUSE_PUBLIC_KEY",
+                "LF_PUBLIC",
+                "LLMOPS_ENV_FILE",
+                "L3_VOLUME",
+                "L3_PORT",
+                "L3_CONTROL_PORT",
+                "L3_PROJECT",
+            )
+        }
+        env.update(
+            PATH=str(tmp_path) + os.pathsep + os.environ["PATH"],
+            DOCKER_FAKE_LOG=str(tmp_path / "docker.log"),
+            L3_ADMIN=secrets.token_urlsafe(32),
+            L3_VOLUME="l3-unit-" + secrets.token_hex(3),
+            L3_PORT="18093",
+            LLMOPS_ENV_FILE=str(tmp_path / ".env"),
+        )
+        if env_extra:
+            for key, value in env_extra.items():
+                if value is None:
+                    env.pop(key, None)
+                else:
+                    env[key] = value
+        return env
+
+    def test_l3_admin_rule_for_serve_and_server(self):
+        for label, value in self._bad_admin_values():
+            with self.subTest(mode="launch", label=label):
+                with tempfile.TemporaryDirectory() as tmp:
+                    result, lines, _ = self._run_l3_serve(
+                        Path(tmp),
+                        self._normal_fake_docker(),
+                        env_extra={"SOVEREIGNAI_IMAGES": "dhi", "L3_ADMIN": value},
+                    )
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(self.ADMIN_RULE_MESSAGE, result.stderr)
+                    self.assertNotIn("Traceback", result.stderr)
+                    if isinstance(value, str) and value:
+                        self.assertNotIn(value, result.stdout + result.stderr)
+                    self.assertEqual(lines, [])
+            with self.subTest(mode="server", label=label):
+                with tempfile.TemporaryDirectory() as tmp:
+                    with self.assertRaises(RuntimeError) as caught:
+                        load_server_module(
+                            Path(tmp), extra_env={"L3_ADMIN": value}
+                        )
+                    self.assertIn(self.ADMIN_RULE_MESSAGE, str(caught.exception))
+                    if isinstance(value, str) and value:
+                        self.assertNotIn(value, str(caught.exception))
+        for label, value in self._good_admin_values():
+            with self.subTest(mode="launch", label=label):
+                with tempfile.TemporaryDirectory() as tmp:
+                    _, lines, _ = self._run_l3_serve(
+                        Path(tmp),
+                        "#!/bin/sh\n" + FAKE_DOCKER_LOG_SNIPPET + "exit 1\n",
+                        env_extra={"SOVEREIGNAI_IMAGES": "dhi", "L3_ADMIN": value},
+                    )
+                    self.assertTrue(lines)
+            with self.subTest(mode="server", label=label):
+                with tempfile.TemporaryDirectory() as tmp:
+                    with load_server_module(
+                        Path(tmp), extra_env={"L3_ADMIN": value}
+                    ) as server:
+                        self.assertEqual(server.admin, value)
+
+    def test_l3_admin_from_file_command_substitution_is_not_trimmed(self):
+        secret = "SYNTHETIC-FILE-" + "x" * 24
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            self._write_fake_docker(
+                tmp_path,
+                "#!/bin/sh\n" + FAKE_DOCKER_LOG_SNIPPET + "exit 1\n",
+            )
+            log = tmp_path / "docker.log"
+            for label, content, accepted in (
+                ("trailing-lf-stripped", secret + "\n", True),
+                ("trailing-crlf-left-cr", secret + "\r\n", False),
+                (
+                    "middle-lf-preserved",
+                    secret[:12] + "\n" + secret[12:] + "\n",
+                    False,
+                ),
+            ):
+                with self.subTest(label=label):
+                    if log.exists():
+                        log.unlink()
+                    secret_path = tmp_path / "secret"
+                    secret_path.write_text(content, encoding="utf-8")
+                    env = self._serve_env(tmp_path)
+                    env.pop("L3_ADMIN", None)
+                    env["SOVEREIGNAI_IMAGES"] = "dhi"
+                    result = subprocess.run(
+                        [
+                            "sh",
+                            "-c",
+                            'L3_ADMIN="$(cat "$1")"; export L3_ADMIN; '
+                            'exec sh "$2" l3-serve',
+                            "sh",
+                            str(secret_path),
+                            str(ROOT / "control-plane/tasks/run.sh"),
+                        ],
+                        env=env,
+                        text=True,
+                        capture_output=True,
+                        timeout=10,
+                    )
+                    lines = log.read_text().splitlines() if log.exists() else []
+                    if accepted:
+                        self.assertTrue(lines, result.stderr)
+                        self.assertNotEqual(result.returncode, 0)
+                    else:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn(
+                            self.ADMIN_RULE_MESSAGE, result.stderr
+                        )
+                        self.assertEqual(lines, [])
+                    self.assertNotIn(secret, result.stdout + result.stderr)
+
+    def _write_fake_mcp_package(self, root):
+        package = root / "fake_site" / "mcp"
+        (package / "server").mkdir(parents=True)
+        (package / "__init__.py").write_text("")
+        (package / "server" / "__init__.py").write_text("")
+        (package / "server" / "mcpserver.py").write_text(
+            "from contextlib import asynccontextmanager\n"
+            "\n"
+            "\n"
+            "class _Transport:\n"
+            "    def __init__(self):\n"
+            "        self.router = type(\n"
+            '            "Router", (), {"lifespan_context": self._lifespan}\n'
+            "        )()\n"
+            "\n"
+            "    @asynccontextmanager\n"
+            "    async def _lifespan(self, app):\n"
+            "        yield\n"
+            "\n"
+            "    async def __call__(self, scope, receive, send):\n"
+            '        await send({"type": "http.response.start", "status": 200, "headers": []})\n'
+            '        await send({"type": "http.response.body", "body": b"{}"})\n'
+            "\n"
+            "\n"
+            "class MCPServer:\n"
+            "    def __init__(self, *args, **kwargs):\n"
+            "        pass\n"
+            "\n"
+            "    def tool(self, **kwargs):\n"
+            "        def decorate(function):\n"
+            "            return function\n"
+            "        return decorate\n"
+            "\n"
+            "    def streamable_http_app(self, **kwargs):\n"
+            "        return _Transport()\n"
+        )
+        return package.parent
+
+    def test_server_startup_reason_is_the_last_log_line(self):
+        bad = "x" * 32 + "\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            fake_site = self._write_fake_mcp_package(tmp_path)
+            program = (
+                "import runpy, sys; "
+                "runpy.run_path(sys.argv[1], run_name='server_probe')"
+            )
+            base_env = {
+                k: v
+                for k, v in os.environ.items()
+                if not k.startswith("L3_")
+                and k
+                not in (
+                    "PYTHONPATH",
+                    "LANGFUSE_PUBLIC_KEY",
+                    "LF_PUBLIC",
+                    "LLMOPS_ENV_FILE",
+                )
+            }
+            env = {
+                **base_env,
+                "PYTHONPATH": os.pathsep.join(
+                    [
+                        str(ROOT / "control-plane/tasks"),
+                        str(ROOT / "trust-engine"),
+                        str(fake_site),
+                    ]
+                ),
+                "L3_DB": str(tmp_path / "server.sqlite"),
+                "L3_ADMIN": bad,
+            }
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "-c",
+                    program,
+                    str(ROOT / "control-plane/tasks/server.py"),
+                ],
+                env=env,
+                text=True,
+                capture_output=True,
+                timeout=15,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            lines = [
+                line for line in result.stderr.splitlines() if line.strip()
+            ]
+            self.assertTrue(lines)
+            self.assertIn(self.ADMIN_RULE_MESSAGE, lines[-1])
+            self.assertNotIn("Traceback", result.stdout)
+            self.assertNotIn(bad, result.stdout + result.stderr)
+            self.assertNotIn("x" * 32, result.stdout + result.stderr)
+
+    def test_console_readme_link_and_upgrade_docs(self):
+        tasks_readme = (ROOT / "control-plane/tasks/README.md").read_text()
+        console_readme = (
+            ROOT / "control-plane/console/README.md"
+        ).read_text()
+        self.assertIn("### 应急撤销和停用", tasks_readme)
+        self.assertIn(
+            "[本地服务说明](../tasks/README.md#应急撤销和停用)",
+            console_readme,
+        )
+        self.assertNotIn(
+            "#退出残留检查数据卷锁与应急撤销", console_readme
+        )
+        for text in (tasks_readme, console_readme):
+            self.assertIn("32 个可见 ASCII 字符", text)
+            self.assertIn("0x21", text)
+            self.assertIn("先在旧版本用合规", text)
+            self.assertIn("已经起不来时", text)
+            self.assertIn("日志最后一行", text)
+            self.assertIn("l3-status 只显示末 3 行", text)
+            self.assertIn(
+                "已有租户、用户凭据和任务不受影响", text
+            )
+        self.assertIn("退出码 2", tasks_readme)
+        self.assertIn("422", tasks_readme)
+        self.assertIn("不回显", tasks_readme)
 
     def test_linked_network_must_be_internal(self):
         root = Path(__file__).resolve().parents[1]
@@ -6111,12 +6557,50 @@ esac
             ("WEEK1_NETWORK", "bridge", "not supported any more"),
             ("L3_NAME", "x", "not supported any more"),
             ("L3_NETWORK", "bridge", "not supported any more"),
+            ("L3_ADMIN", "", "visible ASCII"),
+            ("L3_ADMIN", "x" * 31, "visible ASCII"),
+            ("L3_ADMIN", "中" * 32, "visible ASCII"),
+            ("L3_ADMIN", "x" * 32 + "\n", "visible ASCII"),
+            ("L3_ADMIN", " " + "x" * 32, "visible ASCII"),
         ):
             with self.subTest(name, value=value):
                 result = self.week1("up", **{name: value})
                 self.assertEqual(result.returncode, 2, result.output)
                 self.assertIn(message, result.output)
                 self.assertEqual(self.log.read_text(), "")
+
+    def test_preflight_rejects_non_visible_ascii_admin(self):
+        for value in ("x" * 31, "中" * 32, "x" * 32 + "\n", " " + "x" * 32, "x" * 16 + " " + "x" * 16):
+            with self.subTest(value=value):
+                result = self.week1("preflight", L3_ADMIN=value)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("visible ASCII", result.output)
+                self.assertNotIn(value, result.output)
+                self.assertEqual(self.changes(), [])
+
+    def test_flow_check_rejects_non_visible_ascii_admin(self):
+        for value in ("", "x" * 31, "中" * 32, "x" * 32 + "\n", " " + "x" * 32, "x" * 16 + " " + "x" * 16, "x" * 32 + " "):
+            with self.subTest(value=value):
+                env = dict(os.environ)
+                env["L3_ADMIN"] = value
+                result = subprocess.run(
+                    [
+                        sys.executable,
+                        str(ROOT / "scripts/week1/l3_flow_check.py"),
+                        "--base-url",
+                        "http://127.0.0.1:1",
+                    ],
+                    env=env,
+                    text=True,
+                    capture_output=True,
+                    timeout=15,
+                )
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("visible ASCII", result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+                if value:
+                    self.assertNotIn(value, result.stdout + result.stderr)
 
     def test_state_dir_security_rejects_symlinks_unsafe_dirs_and_files(self):
         victim = self.tmp / "victim"

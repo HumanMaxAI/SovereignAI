@@ -23,6 +23,13 @@ import urllib.error
 import urllib.request
 
 
+def valid_admin(value):
+    """At least 32 visible ASCII characters (0x21-0x7E), without trimming."""
+    return len(value) >= 32 and all(
+        0x21 <= ord(char) <= 0x7E for char in value
+    )
+
+
 def redact(value):
     if isinstance(value, dict):
         return {
@@ -397,8 +404,12 @@ def main():
     parser.add_argument("--project", default=os.environ.get("WEEK1_PROJECT", ""))
     args = parser.parse_args()
     admin = os.environ.get("L3_ADMIN", "")
-    if len(admin) < 32:
-        parser.error("Set L3_ADMIN to a random secret of at least 32 characters")
+    if not valid_admin(admin):
+        print(
+            "ERROR: L3_ADMIN must have at least 32 visible ASCII characters (0x21 to 0x7E); nothing was changed",
+            file=sys.stderr,
+        )
+        return 2
     tag = args.tag or secrets.token_hex(3)
     started = time.time()
     tracer = []

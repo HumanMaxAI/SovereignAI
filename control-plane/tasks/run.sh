@@ -120,7 +120,6 @@ esac
 in_project="label=com.docker.compose.project=$project"
 case "$1" in
     l3-serve)
-        need L3_ADMIN "Set a random secret first"
         # What L3 refuses at startup is refused here, while a running instance still serves.
         python3 "$TASKS/launch.py" settings || exit 1
         [ -z "${L3_NETWORK:-}" ] || die "L3_NETWORK is not supported; clients use the published port"

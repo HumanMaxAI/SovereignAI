@@ -20,7 +20,7 @@ Usage: week1-isolated.sh {preflight|up|flow|status|down} [flow options]
 Required environment:
   WEEK1_PROJECT  isolated name prefixed with sovereignai-week1-
   WEEK1_PORT     free host loopback port for the L3 API/MCP
-  L3_ADMIN       admin secret (>= 32 chars) for up and flow
+  L3_ADMIN       admin secret (>= 32 visible ASCII chars, 0x21-0x7E) for up and flow
 Optional environment:
   WEEK1_CONTROL_PORT  revoke/disable entry, defaults to WEEK1_PORT + 1
   WEEK1_VOLUME    defaults to ${WEEK1_PROJECT}-l3
@@ -71,9 +71,12 @@ pass() { printf 'PASS %s\n' "$*"; }
 note() { printf 'INFO %s\n' "$*"; }
 fail() { printf 'FAIL %s\n' "$*"; FAILED=1; }
 
+admin_is_valid() {
+    L3_ADMIN="${L3_ADMIN:-}" python3 "$ROOT/control-plane/tasks/launch.py" admin >/dev/null 2>&1
+}
+
 require_admin() {
-    if [ -z "${L3_ADMIN:-}" ] || [ "${#L3_ADMIN}" -lt 32 ]; then
-        echo "Set L3_ADMIN to a random secret of at least 32 characters." >&2
+    if ! L3_ADMIN="${L3_ADMIN:-}" python3 "$ROOT/control-plane/tasks/launch.py" admin; then
         exit 2
     fi
 }
@@ -263,7 +266,7 @@ preflight() {
         note "isolated instance $WEEK1_PROJECT is not running"
     fi
     if [ -n "${L3_ADMIN:-}" ]; then
-        if [ "${#L3_ADMIN}" -ge 32 ]; then pass "L3_ADMIN is set (${#L3_ADMIN} chars, value not displayed)"; else fail "L3_ADMIN shorter than 32 characters"; fi
+        if admin_is_valid; then pass "L3_ADMIN is set (${#L3_ADMIN} chars, value not displayed)"; else fail "L3_ADMIN must have at least 32 visible ASCII characters (0x21 to 0x7E); nothing was changed"; fi
     else
         note "L3_ADMIN not set (required for up/flow)"
     fi

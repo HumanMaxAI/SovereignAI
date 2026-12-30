@@ -323,21 +323,51 @@ class StackTests(unittest.TestCase):
 
     def test_settings_l3_would_refuse_leave_the_running_instance_alone(self):
         before = self.ids()
+        self.addCleanup(self.stack.start)
         tenant, user, tokens, tasks = self.api.tenant(1)
         task = next(iter(tasks.values()))
-        for name, value in (("L3_ADMIN", "short-pass"), ("L3_AGENT_CONCURRENCY", "0"),
-                            ("L3_AGENT_CONCURRENCY", ""), ("L3_AGENT_CONCURRENCY", "abc")):
+        other_tenant, other_user, _, other_tasks = self.api.tenant(1)
+        bad_admins = (
+            "short-pass",
+            "x" * 31,
+            "中" * 32,
+            "x" * 32 + "\n",
+            " " + "x" * 32,
+            "x" * 16 + " " + "x" * 16,
+            "x" * 32 + " ",
+        )
+        cases = [("L3_ADMIN", value) for value in bad_admins] + [
+            ("L3_AGENT_CONCURRENCY", "0"),
+            ("L3_AGENT_CONCURRENCY", ""),
+            ("L3_AGENT_CONCURRENCY", "abc"),
+        ]
+        for name, value in cases:
             with self.subTest(name=name, value=value):
                 result = self.stack.run("l3-serve", **{name: value})
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(name, result.stderr)
+                if name == "L3_ADMIN":
+                    self.assertIn("visible ASCII", result.stderr)
+                    self.assertNotIn(value, result.stderr + result.stdout)
                 self.assertEqual(self.ids(), before)
+        self.assertTrue(self.data_is_there())
         control = Api(self.stack.control, self.stack.admin)
         self.assertEqual(control.post("revoke", user, {"task": task})[0], 200)
-        self.addCleanup(self.stack.start)
+        agent = next(iter(tokens))
+        self.assertEqual(control.post("disable", self.stack.admin, {"tenant": tenant, "id": agent})[0], 200)
         result = self.stack.run("l3-serve", L3_AGENT_CONCURRENCY="8")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(docker("exec", self.container("l3"), "printenv", "L3_AGENT_CONCURRENCY"), "8")
+        # A compliant new admin credential replaces the old one; existing user
+        # credentials and tasks in the volume keep working.
+        new_admin = secrets.token_urlsafe(32)
+        result = self.stack.run("l3-serve", L3_ADMIN=new_admin)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        new_api = Api(self.stack.port, new_admin)
+        self.assertEqual(new_api.post("console", other_user, {"tenant": other_tenant})[0], 200)
+        snapshot = new_api.ok("console", other_user, tenant=other_tenant)
+        self.assertTrue(snapshot["tasks"])
+        self.assertTrue(other_tasks)
 
     def test_changed_code_or_proxy_configuration_replaces_the_containers(self):
         with tempfile.TemporaryDirectory() as tmp:
