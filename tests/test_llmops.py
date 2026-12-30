@@ -301,7 +301,12 @@ class ComposeContracts(unittest.TestCase):
                 services = config["services"]
                 self.assertTrue(config["networks"]["database"]["internal"])
                 self.assertNotIn("ports", services["postgres"])
-                self.assertEqual(set(services["postgres"]["networks"]), {"database"})
+                self.assertEqual(set(services["postgres"]["networks"]), {"database", "l3-link"})
+                self.assertTrue(config["networks"]["l3-link"]["internal"])
+                self.assertEqual(
+                    {name for name, service in services.items() if "l3-link" in service["networks"]},
+                    {"litellm", "postgres"},
+                )
                 self.assertNotIn("database", services["inference"]["networks"])
                 gateway = services["litellm"]
                 migration = services["litellm-migrate"]

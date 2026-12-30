@@ -1,0 +1,27 @@
+# Adds metadata-only trace export through a POST-only proxy.
+x-owner: &owner
+  sovereignai.l3.managed: "true"
+  sovereignai.l3.volume: ${L3_VOLUME}
+
+services:
+  l3: {networks: {lf: {}}}
+  lf-proxy:
+    image: ${HAPROXY_IMAGE:?}
+    labels: {<<: *owner, sovereignai.l3.service: langfuse-proxy, sovereignai.l3.source: "${L3_SOURCE:?}"}
+    user: "99:99"
+    stop_signal: SIGTERM
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges]
+    restart: unless-stopped
+    logging: {driver: json-file, options: {max-size: 1m, max-file: "2"}}
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 64
+    ulimits: {nofile: 512}
+    environment: ["LF_CONTAINER=${L3_REGISTRY_PROJECT}-langfuse-1"]
+    volumes: ["./haproxy-langfuse.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro"]
+    networks: {lf: {aliases: [langfuse]}, lf-link: {}}
+networks:
+  lf: {internal: true, labels: *owner}
+  lf-link: {external: true, name: "${L3_REGISTRY_PROJECT}_lf-link"}

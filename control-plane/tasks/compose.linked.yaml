@@ -1,0 +1,5 @@
+# Adds the agent registry and MCP gateway network of a running stack.
+services:
+  l3: {networks: {link: {}}}
+networks:
+  link: {external: true, name: "${L3_REGISTRY_PROJECT}_l3-link"}

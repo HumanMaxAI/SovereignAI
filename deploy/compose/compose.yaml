@@ -27,23 +27,30 @@ x-lf-runtime: &lf-runtime
   profiles: [langfuse, advanced]
   restart: unless-stopped
   networks: [lf-data]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options: {max-size: "10m", max-file: "3"}
 
 x-lf-app: &lf-app
   <<: *lf-runtime
   depends_on:
     lf-db: {condition: service_healthy}
+    lf-db-init: {condition: service_completed_successfully}
     lf-redis: {condition: service_healthy}
     lf-clickhouse: {condition: service_healthy}
     lf-minio: {condition: service_healthy}
+    lf-minio-init: {condition: service_completed_successfully}
   environment: &lf-env
-    DATABASE_URL: postgresql://langfuse:${LF_DB:-}@lf-db:5432/langfuse
+    DATABASE_URL: postgresql://langfuse_app:${LF_DB_APP:-}@lf-db:5432/langfuse
     NEXTAUTH_URL: http://localhost:${LF_PORT:-3000}
     SALT: ${LF_SALT:-}
     ENCRYPTION_KEY: ${LF_ENCRYPTION:-}
     TELEMETRY_ENABLED: "false"
     CLICKHOUSE_MIGRATION_URL: clickhouse://lf-clickhouse:9000
     CLICKHOUSE_URL: http://lf-clickhouse:8123
-    CLICKHOUSE_USER: default
+    CLICKHOUSE_USER: langfuse_app
     CLICKHOUSE_PASSWORD: ${LF_CLICKHOUSE:-}
     CLICKHOUSE_CLUSTER_ENABLED: "false"
     REDIS_HOST: lf-redis
@@ -53,8 +60,8 @@ x-lf-app: &lf-app
     LANGFUSE_S3_EVENT_UPLOAD_REGION: us-east-1
     LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://lf-minio:9000
     LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
-    LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: langfuse
-    LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: ${LF_S3:-}
+    LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: langfuse-app
+    LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: ${LF_S3_APP:-}
 
 services:
   litellm:
@@ -95,6 +102,7 @@ services:
       - inference
       - database
       - coordination
+      - l3-link
     depends_on:
       redis:
         condition: service_healthy
@@ -178,7 +186,7 @@ services:
       POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256"
     volumes:
       - postgres19-data:/var/lib/postgresql
-    networks: [database]
+    networks: [database, l3-link]
     healthcheck:
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "litellm"]
       interval: 5s
@@ -308,10 +316,15 @@ services:
   langfuse:
     <<: *lf-app
     image: ${LANGFUSE_IMAGE:?Load images.lock.env}
+    user: "65532:65532"
     networks: [lf-link, lf-data, lf-ui]
     ports: ["127.0.0.1:${LF_PORT:-3000}:3000"]
     environment:
       <<: *lf-env
+      # Listen on every container interface: Next.js otherwise binds only the
+      # address of the container hostname, and the loopback health check fails.
+      # The host still publishes this port on 127.0.0.1 only.
+      HOSTNAME: 0.0.0.0
       NEXTAUTH_SECRET: ${LF_AUTH:-}
       AUTH_DISABLE_SIGNUP: "true"
       LANGFUSE_INIT_ORG_ID: sovereignai
@@ -327,14 +340,43 @@ services:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/public/health').then(r=>process.exit(r.ok?0:1))"]
       interval: 10s
       retries: 30
+    mem_limit: 1g
+    cpus: 1
+    pids_limit: 256
 
   lf-worker:
     <<: *lf-app
     image: ${LANGFUSE_WORKER_IMAGE:?Load images.lock.env}
+    user: "65532:65532"
+    mem_limit: 1g
+    cpus: 1
+    pids_limit: 256
+
+  lf-db-init:
+    <<: *lf-runtime
+    image: ${POSTGRES_IMAGE:?Load images.lock.env}
+    restart: "no"
+    user: "999:999"
+    entrypoint: ["/bin/sh", "/etc/sovereignai/lf-db-init.sh"]
+    environment:
+      PGHOST: lf-db
+      PGPORT: "5432"
+      PGUSER: langfuse
+      PGPASSWORD: ${LF_DB:-}
+      PGDATABASE: langfuse
+      LF_DB_APP_PASSWORD: ${LF_DB_APP:-}
+    volumes:
+      - ../../llmops/langfuse/lf-db-init.sh:/etc/sovereignai/lf-db-init.sh:ro
+    depends_on:
+      lf-db: {condition: service_healthy}
+    mem_limit: 128m
+    cpus: 1
+    pids_limit: 64
 
   lf-db:
     <<: *lf-runtime
     image: ${POSTGRES_IMAGE:?Load images.lock.env}
+    user: "999:999"
     environment:
       POSTGRES_USER: langfuse
       POSTGRES_PASSWORD: ${LF_DB:-}
@@ -343,6 +385,10 @@ services:
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "langfuse"]
       interval: 5s
       retries: 20
+    stop_grace_period: 30s
+    mem_limit: 512m
+    cpus: 1
+    pids_limit: 256
 
   lf-redis:
     <<: *lf-runtime
@@ -350,23 +396,41 @@ services:
     user: "${REDIS_USER:?Load images.lock.env}"
     environment:
       REDISCLI_AUTH: ${LF_REDIS:-}
-    command: ["redis-server", "--requirepass", "${LF_REDIS:-}", "--appendonly", "yes"]
+    configs:
+      - source: lf-redis-conf
+        target: /etc/sovereignai/redis.conf
+    command: ["redis-server", "/etc/sovereignai/redis.conf"]
     volumes: [lf-v4-redis:/data]
     healthcheck:
       test: ["CMD", "redis-cli", "-e", "ping"]
       interval: 5s
+    mem_limit: 256m
+    cpus: 1
+    pids_limit: 64
 
   lf-clickhouse:
     <<: *lf-runtime
     image: ${CLICKHOUSE_IMAGE:?Load images.lock.env}
     user: "${CLICKHOUSE_USER:?Load images.lock.env}"
+    entrypoint: ["/bin/bash", "/etc/sovereignai/lf-clickhouse-entrypoint.sh"]
     environment:
-      CLICKHOUSE_PASSWORD: ${LF_CLICKHOUSE:-}
-    volumes: [lf-v4-clickhouse:/var/lib/clickhouse]
+      LF_CLICKHOUSE_APP_USER: langfuse_app
+      LF_CLICKHOUSE_APP_PASSWORD: ${LF_CLICKHOUSE:-}
+    configs:
+      - source: lf-clickhouse-users
+        target: /etc/clickhouse-server/users.d/zz-langfuse.xml
+    volumes:
+      - lf-v4-clickhouse:/var/lib/clickhouse
+      - ../../llmops/langfuse/lf-clickhouse-entrypoint.sh:/etc/sovereignai/lf-clickhouse-entrypoint.sh:ro
+      - ../../llmops/langfuse/lf-clickhouse-healthcheck.sh:/etc/sovereignai/lf-clickhouse-healthcheck.sh:ro
+      - ../../llmops/langfuse/lf-clickhouse-init.sh:/docker-entrypoint-initdb.d/lf-clickhouse-init.sh:ro
     healthcheck:
-      test: ["CMD", "clickhouse-client", "--query", "SELECT 1"]
+      test: ["CMD", "/bin/sh", "/etc/sovereignai/lf-clickhouse-healthcheck.sh"]
       interval: 5s
       retries: 30
+    mem_limit: 1g
+    cpus: 1
+    pids_limit: 1024
 
   lf-minio:
     <<: *lf-runtime
@@ -374,8 +438,9 @@ services:
     # tags, so images.lock.env pins the multi-platform index digest.
     pull_policy: missing
     image: ${MINIO_IMAGE:?Load images.lock.env}
+    user: "65532:65532"
     environment:
-      MINIO_ROOT_USER: langfuse
+      MINIO_ROOT_USER: langfuse-admin
       MINIO_ROOT_PASSWORD: ${LF_S3:-}
     entrypoint: ["/bin/sh", "-ec", "mkdir -p /data/langfuse && exec minio server /data"]
     volumes: [lf-v4-minio:/data]
@@ -383,6 +448,32 @@ services:
       test: ["CMD", "mc", "ready", "local"]
       interval: 5s
       retries: 20
+    mem_limit: 512m
+    cpus: 1
+    pids_limit: 128
+
+  lf-minio-init:
+    <<: *lf-runtime
+    image: ${MINIO_IMAGE:?Load images.lock.env}
+    pull_policy: missing
+    restart: "no"
+    user: "65532:65532"
+    read_only: true
+    tmpfs: ["/tmp:rw,size=16m,mode=1777"]
+    entrypoint: ["/bin/sh", "/etc/sovereignai/lf-minio-init.sh"]
+    environment:
+      MINIO_ROOT_USER: langfuse-admin
+      MINIO_ROOT_PASSWORD: ${LF_S3:-}
+      LF_S3_APP_USER: langfuse-app
+      LF_S3_APP_PASSWORD: ${LF_S3_APP:-}
+    volumes:
+      - ../../llmops/langfuse/lf-minio-init.sh:/etc/sovereignai/lf-minio-init.sh:ro
+      - ../../llmops/langfuse/lf-minio-policy.json:/etc/sovereignai/lf-minio-policy.json:ro
+    depends_on:
+      lf-minio: {condition: service_healthy}
+    mem_limit: 128m
+    cpus: 1
+    pids_limit: 64
 
 networks:
   gateway: {}
@@ -404,6 +495,7 @@ networks:
   lf-link: {internal: true}
   lf-data: {internal: true}
   lf-ui: {}
+  l3-link: {internal: true}
 
 volumes:
   postgres19-data: {}
@@ -427,3 +519,28 @@ configs:
       maxmemory-policy noeviction
       save ""
       appendonly no
+  lf-redis-conf:
+    content: |
+      protected-mode yes
+      requirepass "${LF_REDIS:-}"
+      appendonly yes
+      dir /data
+      save ""
+  lf-clickhouse-users:
+    content: |
+      <clickhouse>
+        <users>
+          <default remove="remove">
+          </default>
+          <langfuse_admin>
+            <networks>
+              <ip>::1</ip>
+              <ip>127.0.0.1</ip>
+            </networks>
+            <profile>default</profile>
+            <quota>default</quota>
+            <password from_env="LF_CLICKHOUSE_ADMIN_PASSWORD"/>
+            <access_management>1</access_management>
+          </langfuse_admin>
+        </users>
+      </clickhouse>

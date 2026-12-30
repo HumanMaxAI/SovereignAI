@@ -33,14 +33,31 @@ def nanos(value):
     return str(int(value.timestamp() * 1_000_000) * 1000)
 
 
+def configured_model(response, kwargs):
+    # Never copy arbitrary provider or caller text into observation attributes.
+    known = {os.getenv("MODEL_NAME"), os.getenv("INFERENCE_MODEL")}
+    for route in os.getenv("EXTRA_ROUTES", "").split(","):
+        if route:
+            known.update((os.getenv(route.upper() + "_MODEL"), os.getenv(route.upper() + "_ROUTE")))
+    for value in (response.get("model"), kwargs.get("model")):
+        if isinstance(value, str) and value and value in known:
+            return value
+    return "unknown"
+
+
+def count(usage, key):
+    value = usage.get(key)
+    return value if type(value) is int and 0 <= value < 2**63 else 0
+
+
 def span_payload(kwargs, response, start, end, failed):
     identifier = uuid4().hex if failed or not response.get("id") else trace_id(response)
     attrs = {"langfuse.observation.type": "generation"}
     if not failed:
         usage = response.get("usage") or {}
-        attrs["langfuse.observation.model.name"] = response.get("model") or kwargs.get("model") or "unknown"
+        attrs["langfuse.observation.model.name"] = configured_model(response, kwargs)
         attrs["langfuse.observation.usage_details"] = json.dumps({
-            "input": usage.get("prompt_tokens", 0), "output": usage.get("completion_tokens", 0)})
+            "input": count(usage, "prompt_tokens"), "output": count(usage, "completion_tokens")})
     span = {"traceId": identifier, "spanId": uuid4().hex[:16], "name": "LiteLLM",
             "kind": 3, "status": {"code": 2 if failed else 1},
             "startTimeUnixNano": nanos(start), "endTimeUnixNano": nanos(end),

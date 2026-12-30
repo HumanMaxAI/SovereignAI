@@ -2,10 +2,13 @@
 import json
 import os
 from pathlib import Path
+import re
+import secrets
 import subprocess
 import tempfile
 import unittest
 
+from l3_entry import fake_l3_entry
 from llmops.scripts import images
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,6 +47,22 @@ class ImageResolutionTests(unittest.TestCase):
         self.assertEqual(result["env"]["LITELLM_IMAGE"], lock_values()["DHI_LITELLM_IMAGE"])
         self.assertEqual(result["env"]["LITELLM_PYTHON"], "/opt/litellm/bin/python")
         self.assertEqual(result["env"]["VLLM_CACHE_DIR"], "/home/nonroot/.cache")
+
+    def test_rollback_can_pin_the_previous_dhi_gateway_image(self):
+        self.env_file.write_text("LITELLM_MASTER_KEY=sk-test\n")
+        lock = lock_values()
+        old = "dhi.io/litellm:1.110.0-debian13@sha256:" + "8" * 64
+        result = images.resolve(self.env_file, {"LITELLM_IMAGE": old})
+        self.assertEqual(result["env"]["LITELLM_IMAGE"], old)
+        self.assertTrue(any("LITELLM_IMAGE override in use" in w for w in result["warnings"]))
+        for value in ("", "dhi.io/litellm:1.110.0-debian13", "docker.io/litellm/litellm:v1@sha256:" + "8" * 64,
+                      old + "; id", lock["DHI_LITELLM_IMAGE"]):
+            with self.subTest(value=value):
+                result = images.resolve(self.env_file, {"LITELLM_IMAGE": value})
+                self.assertEqual(result["env"]["LITELLM_IMAGE"], lock["DHI_LITELLM_IMAGE"])
+        # The login-free default never takes a gateway image from the shell.
+        result = images.resolve(self.env_file, {"LITELLM_IMAGE": old, "SOVEREIGNAI_IMAGES": "official"})
+        self.assertEqual(result["env"]["LITELLM_IMAGE"], lock["OFFICIAL_LITELLM_IMAGE"])
 
     def test_recorded_mode_is_used_without_override(self):
         self.env_file.write_text("SOVEREIGNAI_IMAGES=dhi\n")
@@ -102,6 +121,8 @@ class StackImageSelectionTests(unittest.TestCase):
         self.env.pop("SOVEREIGNAI_IMAGES", None)
         self.env["LLMOPS_ENV_FILE"] = str(self.env_file)
         self.env["LLMOPS_ONLINE"] = "0"
+        # init-langfuse refuses to run when the default project already has volumes.
+        self.env["LLMOPS_PROJECT_NAME"] = "sai-test-" + secrets.token_hex(4)
 
     def run_stack(self, *args, env=None, check=True, timeout=60):
         return subprocess.run(
@@ -128,6 +149,23 @@ class StackImageSelectionTests(unittest.TestCase):
         dhi_env = dict(self.env, SOVEREIGNAI_IMAGES="dhi")
         self.run_stack("init", env=dhi_env)
         self.assertIn("SOVEREIGNAI_IMAGES=dhi", self.env_file.read_text())
+
+    def test_langfuse_listens_for_its_health_check_but_stays_on_host_loopback(self):
+        self.run_stack("init-langfuse")
+        for mode in ("official", "dhi"):
+            with self.subTest(mode=mode):
+                env = dict(self.env, SOVEREIGNAI_IMAGES=mode, LF_PORT="3456")
+                result = self.run_stack("opc", "advanced", "config", "--format", "json", env=env)
+                services = json.loads(result.stdout)["services"]
+                langfuse = services["langfuse"]
+                self.assertEqual(langfuse["environment"]["HOSTNAME"], "0.0.0.0")
+                self.assertIn("http://127.0.0.1:3000/", langfuse["healthcheck"]["test"][-1])
+                self.assertNotIn("network_mode", langfuse)
+                self.assertEqual(
+                    [(p.get("host_ip"), p["published"], p["target"]) for p in langfuse["ports"]],
+                    [("127.0.0.1", "3456", 3000)])
+                self.assertEqual({name for name in services if name.startswith("lf-")
+                                  and services[name].get("ports")}, set())
 
     def test_all_profiles_render_selected_images_and_paths(self):
         self.run_stack("init-langfuse")
@@ -278,6 +316,16 @@ case "$1" in
   run)
     case " $* " in *" -d "*) echo fake-db-container ;; esac
     exit 0 ;;
+  ps)
+    case "$*" in *service=edge*) echo edge-id ;; esac
+    exit 0 ;;
+  compose)
+    case "$*" in *" up "*) printf 'UP image=%s python=%s user=%s haproxy=%s\\n' \\
+      "$LITELLM_IMAGE" "$LITELLM_PYTHON" "$LITELLM_USER" "$HAPROXY_IMAGE" >> "$DOCKER_LOG" ;; esac
+    exit 0 ;;
+  inspect)
+    case "$*" in *HostPort*) echo "$L3_PORT $L3_CONTROL_PORT" ;; esac
+    exit 0 ;;
   exec)
     case "$*" in *pg_isready*) exit 0 ;; *psql*) printf '7\\n' ;; esac
     exit 0 ;;
@@ -301,16 +349,45 @@ esac
                     self.assertIn(image, calls)
             with self.subTest(mode=mode, command="l3-serve"):
                 log.write_text("")
+                ports = [str(fake_l3_entry(self)) for _ in range(2)]
                 env = dict(self.env, PATH=fake, DOCKER_LOG=str(log),
-                           L3_ADMIN="test-admin", L3_VOLUME="sai-test-l3")
+                           L3_ADMIN="x" * 32, L3_VOLUME="sai-test-l3",
+                           L3_PORT=ports[0], L3_CONTROL_PORT=ports[1])
                 if mode == "dhi":
                     env["SOVEREIGNAI_IMAGES"] = "dhi"
                 result = self.run_stack("l3-serve", env=env)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                calls = log.read_text()
-                self.assertIn("--entrypoint " + python, calls)
-                self.assertIn(image, calls)
-                self.assertIn("-v sai-test-l3:/home/nonroot", calls)
+                up = [line for line in log.read_text().splitlines() if line.startswith("UP ")]
+                self.assertEqual(len(up), 1)
+                self.assertRegex(
+                    up[0], f"^UP image={re.escape(image)}@sha256:[0-9a-f]{{64}} python={python} "
+                    "user=65532:65532 haproxy=docker.io/library/haproxy:[^ ]+@sha256:[0-9a-f]{64}$")
+
+    def test_l3_compose_uses_the_selected_images_and_runtime(self):
+        tasks = ROOT / "control-plane/tasks"
+        for mode in ("official", "dhi"):
+            with self.subTest(mode=mode):
+                selected = images.resolve(self.temp / "none", {"SOVEREIGNAI_IMAGES": mode})["env"]
+                env = dict(self.env, **selected, L3_VOLUME="v", L3_PORT="1", L3_CONTROL_PORT="2",
+                           L3_CONSOLE_DIR=str(tasks), L3_SOURCE="s", L3_REGISTRY_PROJECT="p")
+                result = subprocess.run(
+                    ["docker", "compose", "--env-file", "/dev/null", "-p", "p", "-f", str(tasks / "compose.yaml"),
+                     "-f", str(tasks / "compose.langfuse.yaml"), "config", "--format", "json"],
+                    env=env, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                services = json.loads(result.stdout)["services"]
+                self.assertEqual(services["l3"]["image"], selected["LITELLM_IMAGE"])
+                self.assertEqual(services["l3"]["user"], selected["LITELLM_USER"])
+                self.assertEqual(services["l3"]["entrypoint"][0], selected["LITELLM_PYTHON"])
+                self.assertEqual(services["l3"]["healthcheck"]["test"][1], selected["LITELLM_PYTHON"])
+                self.assertNotIn("ports", services["l3"])
+                self.assertEqual({port["host_ip"] for port in services["edge"]["ports"]}, {"127.0.0.1"})
+                for service in services.values():
+                    self.assertRegex(service["image"], "@sha256:[0-9a-f]{64}$")
+                    self.assertTrue(service["read_only"])
+                    self.assertEqual(service["cap_drop"], ["ALL"])
+                    self.assertEqual(service["security_opt"], ["no-new-privileges"])
+                    self.assertNotIn("docker.sock", json.dumps(service["volumes"]))
 
     def test_moonshot_build_args_follow_image_mode(self):
         self.run_stack("init")

@@ -190,7 +190,7 @@ Check connectivity with `./llmops/stack.sh opc exec -T redis redis-cli -e ping`.
 
 Only LiteLLM publishes a loopback port. Inference has no host ports and uses an internal Docker network. `LLMOPS_ONLINE=1` adds a provisioning bridge to inference for downloads; remove it afterward. LiteLLM's gateway bridge also permits outbound traffic, so Compose networks are not a complete enterprise egress firewall. Container peers on a network and host administrators remain trusted.
 
-Core services run as non-root: LiteLLM and Ollama use UID/GID 65532 in both image sets; PostgreSQL and its initialization job use 999; Redis uses 65532 (DHI) or 999 (official); vLLM uses 65532 (DHI) or the official image's non-root `2000:0` user; ClickHouse uses 1001 in both sets. Core services drop Linux capabilities and prohibit new privileges. The Langfuse services (`langfuse`, `lf-worker`, `lf-db`, `lf-redis`, `lf-clickhouse`, `lf-minio`) still do not configure `cap_drop` or `no-new-privileges`; `lf-redis` and `lf-clickhouse` set explicit non-root users, while the others keep their image default users (official Langfuse images default to non-root UID 1001). Model/cache data uses named volumes. Telemetry is disabled through component settings; network isolation remains the stronger inference control. There is no required external model provider or cloud fallback.
+LiteLLM, Ollama, Langfuse Web/Worker and MinIO run as UID/GID 65532 in both image sets; both Redis services run as 999 (official) or 65532 (DHI); vLLM runs as the official image's non-root `2000:0` user or 65532 (DHI); ClickHouse runs as UID/GID 1001; PostgreSQL, its initialization job, and the Langfuse PostgreSQL service and initialization job run as UID/GID 999. All workloads drop Linux capabilities and prohibit new privileges. Langfuse Web/Worker connect with a non-superuser PostgreSQL role (`langfuse_app`), a restricted MinIO account (`langfuse-app`) limited to the `langfuse` bucket, and a dedicated least-privilege ClickHouse account (`langfuse_app`, limited to table operations on the `default` database; ClickHouse `default` is restricted to loopback); bootstrap/admin credentials remain only with `lf-db`, `lf-minio` and their initialization jobs, and ClickHouse initialization runs inside `lf-clickhouse` on start. See [Langfuse hardening and upgrade](LANGFUSE-HARDENING.md) for the configuration table, account design and volume upgrade procedure. Model/cache data uses named volumes. Telemetry is disabled through component settings; network isolation remains the stronger inference control. There is no required external model provider or cloud fallback.
 
 PostgreSQL is required and runs locally; no telemetry collector is required. Future required upper-layer services must also run as containers in the OPC profile. Stop workloads before consistent volume backups and protect Ollama's registry key material. Do not use `down --volumes` unless intentionally deleting models/data. A single machine remains one failure domain.
 
@@ -202,11 +202,11 @@ Use `./llmops/stack.sh opc doctor` for a read-only preflight and `./llmops/stack
 
 ### Database operation
 
-This example uses the OPC default. For enterprise, substitute `Qwen/Qwen3.5-9B` or your configured model ID. Generate an application key using the master key locally; keep the returned key private and use it for model calls instead of the administrator key:
+This example uses the OPC default. For enterprise, substitute `Qwen/Qwen3.5-9B` or your configured model ID. Generate an application key using the master key locally; keep the returned key private and use it for model calls instead of the administrator key. Load `MASTER_KEY` from the private mode-0600 env file or a secret manager (for example in the shell environment) rather than typing the literal key into the command, so it stays out of shell history and process arguments:
 
 ```sh
 curl http://127.0.0.1:4000/key/generate \
-  -H 'Authorization: Bearer <MASTER_KEY>' \
+  -H "Authorization: Bearer $MASTER_KEY" \
   -H 'Content-Type: application/json' \
   -d '{"models":["qwen3.5:2b"],"duration":"30d","key_alias":"my-app"}'
 ```
@@ -221,7 +221,7 @@ Startup order is PostgreSQL healthy → role initialization succeeds → LiteLLM
 ./llmops/stack.sh opc up -d --wait --wait-timeout 180
 ```
 
-Back up the database before migrations and verify version compatibility before rollback. Rollback must restore the pre-upgrade backup into a fresh/clone database or volume; never point the 1.110.0 gateway at the migrated database. LiteLLM 1.110.0 is affected by critical advisories fixed in 1.115.1 (including `GHSA-pr9m-xfj5-j534` and `GHSA-6g5v-v6mm-qqfv`; Trivy image counts do not include these official advisories), so do not roll back to 1.110.0 for external service; if rollback is required, isolate the old gateway. See the [LiteLLM migration and rollback runbook](../../llmops/routing/litellm/MIGRATION-ROLLBACK.md) for the rehearsed procedure, backup/restore steps, and limitations. Changing a PostgreSQL image major version is not an in-place data migration. Changing `.env` passwords does not update initialized PostgreSQL roles; rotate the role password and connection configuration together. Back up the stable `LITELLM_SALT_KEY` securely with credentials: changing it can make encrypted gateway data unreadable. Prompt/response storage in spend logs is explicitly disabled; usage metadata still needs an installation-specific retention policy.
+Back up the database before migrations and verify version compatibility before rollback. Rollback must restore the pre-upgrade backup into a fresh/clone database or volume; never point the 1.110.0 gateway at the migrated database. The gateway logical backup and rollback do **not** include the four Langfuse volumes (`lf-v4-pg19`, `lf-v4-redis`, `lf-v4-clickhouse`, `lf-v4-minio`) or the Langfuse environment file; back up and roll back Langfuse separately with [Langfuse hardening and upgrade](LANGFUSE-HARDENING.md), and set `LLMOPS_LANGFUSE=0` during gateway rollback (do not use `unified`/`advanced`) so the new rollback project does not create empty `lf-v4-*` volumes that look like Langfuse data loss. LiteLLM 1.110.0 is affected by critical advisories fixed in 1.115.1 (including `GHSA-pr9m-xfj5-j534` and `GHSA-6g5v-v6mm-qqfv`; Trivy image counts do not include these official advisories), so do not roll back to 1.110.0 for external service; if rollback is required, isolate the old gateway. See the [LiteLLM migration and rollback runbook](../../llmops/routing/litellm/MIGRATION-ROLLBACK.md) for the upgrade tool (DHI installations only), backup/rollback steps, and limitations. Changing a PostgreSQL image major version is not an in-place data migration. Changing `.env` passwords does not update initialized PostgreSQL roles; rotate the role password and connection configuration together. Back up the stable `LITELLM_SALT_KEY` securely with credentials: changing it can make encrypted gateway data unreadable. Prompt/response storage in spend logs is explicitly disabled; usage metadata still needs an installation-specific retention policy.
 
 Create a private logical backup without publishing a database port:
 
@@ -275,7 +275,7 @@ checks. A temporary MinIO container with a fresh isolated volume passed its
 with the 2026-12-25 database; severity/high counts unchanged; MinIO's 0 excludes
 `mc`, which has 5 separately scanned findings). A synthetic backup, migration
 from 1.110.0, and restore-to-fresh-PostgreSQL rollback rehearsal was executed
-according to the
+with synthetic data, before the current tool in the
 [LiteLLM migration and rollback runbook](../../llmops/routing/litellm/MIGRATION-ROLLBACK.md);
 the destructive-migration switch was observed with the quiet window shortened
 to its 180s minimum and a 210s observation (not the default 3600s), using a
@@ -287,9 +287,14 @@ published the image and it was not modified, not that it has no
 vulnerabilities, and each digest change requires re-verification. PostgreSQL
 has SBOM/SLSA provenance but no signature was found, so it cannot be
 cryptographically verified. DHI signature verification (L-6) is complete;
-remaining unverified items include linux/amd64 scan/run,
+the full isolated Langfuse rehearsal (backup → old-volume upgrade → rollback
+→ verification, restricted PostgreSQL/MinIO/ClickHouse accounts, web login and
+F-1..F-10 checks) passed on linux/arm64 as recorded in
+[Langfuse hardening and upgrade](LANGFUSE-HARDENING.md); it did not start the
+LiteLLM/Ollama stack or run the gateway-to-Langfuse `langfuse-smoke` path.
+Remaining unverified items include linux/amd64 scan/run,
 authentication/cache/rate limiting, live inference/cache isolation, MCP,
-Moonshot, complete Langfuse, evaluation live flows, and candidate image
+Moonshot, LiteLLM-to-Langfuse gateway smoke/full OPC stack, evaluation live flows, and candidate image
 comparison. See the
 [2026-12-26 image update and vulnerability audit summary](IMAGES.md#2026-12-26-镜像更新与漏洞对比审计摘要)
 in IMAGES.md for the full digest/severity comparison, unfixed-finding mitigations,
@@ -339,6 +344,14 @@ project, environment file and network CIDR across invocations. Use
 The test calls external weather and Context7 endpoints. Plain OPC remains opt-in
 via LLMOPS_MCP, LLMOPS_AGENT (implies MCP) and LLMOPS_LANGFUSE.
 
+The gateway keeps Agent registrations in an in-memory registry when
+`store_model_in_db` is not enabled. Run setup again after every gateway restart
+(the `up` workflow does this automatically): until setup runs, `GET /v1/agents`
+is empty and the trace-ID requirement for existing Agent keys can be skipped.
+Disabling an Agent alone does not stop its calls; also delete or block its bound
+virtual key (`/key/delete` or `/key/block`) and verify the old key is rejected.
+Tool permission limits remain enforced, but they do not replace key revocation.
+
 ### Optional local Langfuse v4
 
 From the repository root, initialize the environment and start OPC:
@@ -355,7 +368,11 @@ LLMOPS_ONLINE=1 ./llmops/stack.sh opc pull-models
 
 Replace `opc` with `enterprise` for GPU serving. Keep the flag set for subsequent
 Compose commands. The first command creates the stack environment and its private Langfuse sibling
-(default `deploy/compose/.env.langfuse`) if missing. Existing files are preserved.
+(default `deploy/compose/.env.langfuse`) if missing. Existing files are preserved; running
+`init-langfuse` against an older 10-key file only appends the missing application
+credentials `LF_DB_APP` and `LF_S3_APP` without rotating existing values, fixes a
+missing final newline, and sets mode 600; any other missing key fails without
+modifying the file.
 Preserve this file with the volumes. Sign in at http://localhost:3000 as
 `admin@example.org` with LF_PASSWORD from that file. Override LF_PORT if needed.
 Avoid sharing rendered Compose output because it includes credentials.
@@ -365,17 +382,25 @@ Langfuse API for the corresponding generation, model and token count. The
 callback sends timing, status, opaque IDs, model name and token counts only.
 Errors omit exception details. Delivery is best effort without retry or durable
 buffering. Repeated provider response IDs share a trace. The callback uses OTLP/HTTP JSON and verifies results via Observations v2.
-The six Langfuse services (`langfuse`, `lf-worker`, `lf-db`, `lf-redis`,
-`lf-clickhouse`, `lf-minio`) currently do not configure `cap_drop` or
-`no-new-privileges` like the core services; keep them on internal networks and
-treat their hardening as a separate change. The default public Langfuse images
-need no registry login; DHI is strongly recommended via `SOVEREIGNAI_IMAGES=dhi`
-after `docker login dhi.io`. The Langfuse profile uses the same selected Redis
-and PostgreSQL images as the gateway, with dedicated storage. The PostgreSQL 19
-volume is separate from previous PostgreSQL 18 data. Migrate existing data via
-dump/restore before switching if needed. `lf-v4-redis` volumes cannot be
-switched directly between image sets because the Redis UID differs (65532 for
-DHI, 999 for official); back up or recreate that volume instead.
+All Langfuse services run as non-root with `cap_drop: [ALL]`,
+`no-new-privileges`, resource limits and account separation: the idempotent
+`lf-db-init` and `lf-minio-init` jobs create the restricted PostgreSQL and
+MinIO accounts before Web/Worker start, and `lf-clickhouse` initializes a
+dedicated least-privilege ClickHouse account on start while keeping
+ClickHouse `default` loopback-only.
+The default public Langfuse images need no registry login; DHI is strongly
+recommended via `SOVEREIGNAI_IMAGES=dhi` after `docker login dhi.io`. The
+Langfuse profile uses the same selected Redis and PostgreSQL images as the
+gateway, with dedicated storage. `lf-v4-redis` volumes cannot be switched
+directly between image sets because the Redis UID differs (65532 for DHI, 999
+for official); back up or recreate that volume instead. The PostgreSQL 19 volume is separate from previous PostgreSQL 18
+data. Migrate existing data via dump/restore before switching if needed.
+Existing Langfuse v4 volumes are upgraded in place: the idempotent
+`lf-db-init` and `lf-minio-init` jobs create the non-superuser database role
+and restricted MinIO account before Web/Worker start, and `lf-clickhouse`
+creates the dedicated ClickHouse user and grants. See
+[Langfuse hardening and upgrade](LANGFUSE-HARDENING.md) for the hardening
+details, account ownership, backup/upgrade/rollback steps and validation results.
 Update Web and Worker together in images.lock.env. MinIO uses Chainguard outside
 DHI (ELS required); because Chainguard publishes only rolling tags, its
 multi-platform index digest is pinned in images.lock.env and `lf-minio` pulls it
@@ -385,14 +410,33 @@ images pull anonymously, while DHI needs a login. Back up before updates and che
 versions for migration requirements. Fresh lf-v4 volumes keep previous v3
 storage separate. Old traces are not migrated. The UI binds to loopback. It does not
 provide agent spans, audit retention or backups.
+Depending on the gateway/L3 deployment profile, LiteLLM may also join the internal
+`${project}_lf-link` network when Langfuse is enabled (members are not limited to
+Langfuse). Containers on `lf-link` are trusted peers and can reach the L3 Langfuse
+proxy on port 3000; the proxy still accepts only the exact OTLP POST trace path and
+requires valid project keys, so keep `lf-link` free of untrusted workloads.
 
 To disable without deleting storage, run these commands with the same project:
 
 ```sh
-LLMOPS_LANGFUSE=1 ./llmops/stack.sh opc stop langfuse lf-worker lf-db lf-redis lf-minio lf-clickhouse
+LLMOPS_LANGFUSE=1 ./llmops/stack.sh init-langfuse
+LLMOPS_LANGFUSE=1 ./llmops/stack.sh opc stop langfuse lf-worker lf-db lf-db-init lf-redis lf-minio lf-minio-init lf-clickhouse
+LLMOPS_LANGFUSE=1 ./llmops/stack.sh opc ps
 unset LLMOPS_LANGFUSE
 ./llmops/stack.sh opc up -d --no-deps --wait litellm
 ```
+
+Before upgrading existing Langfuse volumes, back up the private environment
+file first, run `init-langfuse` (which only appends missing application
+credentials for an older 10-key file), then stop all Langfuse containers and
+confirm that none of the six long-running services is still running before
+backing up the four volumes with `./llmops/langfuse/lf-backup.sh <new-backup-dir>`
+(new 700 directory outside the repository, `tar tzf` verification, sha256,
+no overwrite). New `stop`/`down`/`ps` commands also accept the older 10-key
+environment file, but the backup-before-stop order ensures no container
+writes during the volume backup. See
+[Langfuse hardening and upgrade](LANGFUSE-HARDENING.md) for the full backup,
+upgrade and rollback commands.
 
 For a disposable live check, select **langfuse** in the manual **LLMOps
 container acceptance** workflow. It runs the OPC model locally on the runner,
