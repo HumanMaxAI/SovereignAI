@@ -88,5 +88,5 @@ jobs:
             fi
             LLMOPS_ONLINE=1 ./llmops/stack.sh opc down --volumes --remove-orphans
           fi
-          if [ "${{ inputs.images }}" = dhi ]; then docker logout dhi.io; fi
+          if [ "${SOVEREIGNAI_IMAGES}" = dhi ]; then docker logout dhi.io; fi
           rm -f "$LLMOPS_ENV_FILE" "$LLMOPS_ENV_FILE.langfuse" "$RUNNER_TEMP/litellm.dump"
