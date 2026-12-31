@@ -7,6 +7,25 @@ import socket
 import sys
 import time
 
+ADMIN_RULE_MESSAGE = (
+    "L3_ADMIN must have at least 32 visible ASCII characters (0x21 to 0x7E); "
+    "nothing was changed"
+)
+
+
+def valid_admin(value):
+    """At least 32 visible ASCII characters (0x21-0x7E), without trimming."""
+    return (
+        isinstance(value, str)
+        and len(value) >= 32
+        and all(0x21 <= ord(char) <= 0x7E for char in value)
+    )
+
+
+def check_admin(env):
+    if not valid_admin(env.get("L3_ADMIN")):
+        raise SystemExit("ERROR: " + ADMIN_RULE_MESSAGE)
+
 
 def parse_ports(main, control=""):
     """Both host ports as integers; the control port defaults to main + 1."""
@@ -24,8 +43,7 @@ def parse_ports(main, control=""):
 
 def check_settings(env):
     """The rules L3 applies at startup (server.py, store.py); never prints the secret."""
-    if len(env.get("L3_ADMIN", "")) < 32:
-        raise SystemExit("ERROR: L3_ADMIN must have at least 32 characters; nothing was changed")
+    check_admin(env)
     raw = env.get("L3_AGENT_CONCURRENCY")
     if raw is None:
         return
@@ -97,6 +115,8 @@ if __name__ == "__main__":
     command, *args = sys.argv[1:]
     if command == "ports":
         print(*parse_ports(*args))
+    elif command == "admin":
+        check_admin(os.environ)
     elif command == "settings":
         check_settings(os.environ)
     elif command == "free":

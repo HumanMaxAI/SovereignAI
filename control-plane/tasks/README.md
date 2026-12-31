@@ -46,7 +46,7 @@ export L3_VOLUME="l3-local-$(python3 -c 'import secrets; print(secrets.token_hex
 | 变量 | 说明 |
 | --- | --- |
 | `L3_VOLUME` | 必填。独立的 Docker 卷名。不要使用其他实例的卷 |
-| `L3_ADMIN` | `l3-serve` 必填，至少 32 个字符。换一个值重新启动就会替换管理员凭据。不要交给 Agent |
+| `L3_ADMIN` | `l3-serve` 必填，至少 32 个可见 ASCII 字符（0x21 至 0x7E），不可含空格、制表符、CR、LF 或中文，不裁剪、不改写。换一个值重新启动就会替换管理员凭据。不要交给 Agent |
 | `L3_PORT` | 主入口端口，默认 8093 |
 | `L3_CONTROL_PORT` | 撤销入口端口，默认 `L3_PORT` + 1 |
 | `L3_PROJECT` | Compose 项目名，默认等于 `L3_VOLUME`。设置过就要在 `l3-status` 和 `l3-stop` 时也设置。不能等于 `L3_REGISTRY_PROJECT` |
@@ -76,11 +76,14 @@ export L3_VOLUME="l3-local-$(python3 -c 'import secrets; print(secrets.token_hex
 
 ### 升级
 
-从本版本升级到更新的版本，数据卷不变：
+从本版本升级到更新的版本，数据卷不变。`L3_ADMIN` 必须至少 32 个可见 ASCII 字符（0x21 至 0x7E），不裁剪、不改写。容器直接挂载源码，原地更新代码后旧容器如果重启，会按新规则检查 `L3_ADMIN`。
 
-1. 更新代码。
-2. 用原来的 `L3_VOLUME`、`L3_ADMIN`、端口和 `L3_PROJECT` 再次执行 `l3-serve`。代码、代理配置或设置有变化的容器会重建，期间服务短暂中断。没有变化时容器保持不动。
-3. 执行 `l3-status`，确认返回 0。
+1. **先在旧版本用合规的新密钥执行 `l3-serve`，再更新代码。** 如果当前 `L3_ADMIN` 不合规（例如少于 32 个字符、含空格、制表符、CR、LF 或中文），先在旧版本生成新的合规密钥并用原设置执行 `l3-serve`；否则跳过此步。
+2. 更新代码。
+3. 用原来的 `L3_VOLUME`、`L3_ADMIN`、端口和 `L3_PROJECT` 再次执行 `l3-serve`。代码、代理配置或设置有变化的容器会重建，期间服务短暂中断。没有变化时容器保持不动。
+4. 执行 `l3-status`，确认返回 0。
+
+**已经起不来时：** 生成新的合规密钥，用原来的 `L3_VOLUME`、端口和 `L3_PROJECT` 再次执行 `l3-serve`；已有租户、用户凭据和任务不受影响。不要为更换密钥删除数据卷。`server.py` 的拒绝原因放在日志最后一行（l3-status 只显示末 3 行）。
 
 从前台运行的旧版本（使用 `port_forward.py` 的版本）升级：
 
@@ -111,12 +114,14 @@ export L3_VOLUME="l3-local-$(python3 -c 'import secrets; print(secrets.token_hex
 
 第 2 种方法使用容器内的 `/tasks/emergency_control.py`。它只接受 `revoke` 和 `disable`，从标准输入读取 JSON，总超时 15 秒。`l3-status` 会打印完整的 `docker exec` 命令。也可以用数据卷名查找容器：
 
+凭据必须能放进 HTTP 请求头且不含控制字符：含 NUL、制表符、CR、LF、CRLF 等控制字符，或无法编码进请求头的字符（例如中文），会在发送请求前以退出码 2 拒绝，stdout 为空，stderr 只有固定提示，请求数 0。其余凭据（包括不符合上文 32 个可见 ASCII 规则的旧密钥，例如较短或带空格的旧密钥）按原样发送，以便旧密钥实例仍能急停。凭据请在一行内隐藏输入，不要把换行粘进输入。
+
 ```sh
 L3_CONTAINER=$(docker ps -q --filter "label=sovereignai.l3.volume=$L3_VOLUME" --filter label=sovereignai.l3.service=server)
 # 容器内 Python 路径随镜像集不同（官方镜像与 DHI），直接取该容器自己的入口
 L3_PYTHON=$(docker inspect -f '{{index .Config.Entrypoint 0}}' "$L3_CONTAINER")
 
-# 用户撤销：凭据从终端隐藏读取（不回显，也不进入命令行参数、shell 历史或进程列表），任务 ID 按提示输入
+# 用户撤销：凭据从终端隐藏读取（一行，不回显，也不进入命令行参数、shell 历史或进程列表），任务 ID 按提示输入
 printf '用户凭据（隐藏输入）: ' >&2
 stty -echo 2>/dev/null || true
 IFS= read -r L3_CREDENTIAL
@@ -128,7 +133,7 @@ printf '{"op":"revoke","token":"%s","body":{"task":"%s"}}\n' "$L3_CREDENTIAL" "$
   docker exec -i "$L3_CONTAINER" "$L3_PYTHON" /tasks/emergency_control.py
 unset L3_CREDENTIAL L3_TASK
 
-# 管理员停用：管理员凭据同样从终端隐藏读取，租户与身份 ID 按提示输入
+# 管理员停用：管理员凭据同样从终端隐藏读取（一行），租户与身份 ID 按提示输入
 printf '管理员凭据（隐藏输入）: ' >&2
 stty -echo 2>/dev/null || true
 IFS= read -r L3_CREDENTIAL
@@ -143,7 +148,7 @@ printf '{"op":"disable","token":"%s","body":{"tenant":"%s","id":"%s"}}\n' "$L3_C
 unset L3_CREDENTIAL L3_TENANT L3_ID
 ```
 
-成功时退出码为 0，输出 `{"outcome":"allowed"}`。失败时退出码非 0，输出服务端错误，不含凭据。端口恢复后可用 `/v1/audit` 或 `/v1/timeline` 核对。L3 容器本身停止时，这个命令也不可用，先按 `l3-status` 的提示恢复。
+成功时退出码为 0，输出 `{"outcome":"allowed"}`。失败时退出码非 0；命令不回显服务端响应内容、提交的任务/租户/身份或凭据，只输出固定状态或已知拒绝原因（例如 422 不会回显提交内容）。凭据含控制字符或无法放入请求头时按上文退出码 2 处理。端口恢复后可用 `/v1/audit` 或 `/v1/timeline` 核对。L3 容器本身停止时，这个命令也不可用，先按 `l3-status` 的提示恢复。
 
 **不要把真实凭据写进命令行参数、脚本文件或 shell 历史。** 上面的命令隐藏输入，并通过标准输入传递 JSON。凭据也可以从权限为 `600` 的文件读入（`IFS= read -r L3_CREDENTIAL < "$HOME/.l3-credential"`，用完 `unset`）。`L3_ADMIN`、`L3_MCP_KEY` 和其他凭据同样只通过环境变量、秘密管理工具或权限为 600 的文件传入。
 
@@ -179,7 +184,7 @@ L3 不直接接入 Langfuse 的网络，只能经过代理 `lf-proxy`：
 
 先校验凭据再读取请求体：未认证（缺少或无效 Bearer）请求在读取或扫描请求体前即返回 401/403，不消耗请求体处理。管理接口（`/v1/*`）请求体上限为 64 KiB，`/mcp` 为 1 MiB，超限返回 HTTP 413 且不进入下游；畸形或超深嵌套 JSON 返回 HTTP 400，且不会执行下游操作。请求体 JSON 深度扫描在独立的有界线程池中执行，`/mcp` 请求体只扫描一次。凭据校验使用独立于 MCP 调用默认线程池的有界线程池：普通凭据校验与 `/mcp` 鉴权使用 8 线程的认证池，`/v1/revoke` 与 `/v1/disable` 的凭据校验、请求体扫描和执行共用 8 线程控制池，其余请求体扫描使用 2 线程池；这些线程池随 FastAPI 生命周期关闭，不占用 `asyncio.to_thread` 的默认 MCP 执行线程（默认通常为 16 线程）。慢注册库下多个 Agent 持续调用 MCP 时，管理员停用和其他用户撤销不会被默认线程池拖慢。
 
-同一非管理员凭据默认最多 4 个并发普通操作；可在启动 `l3-serve` 时设置正整数 `L3_AGENT_CONCURRENCY`，宿主设置的条件透传到 L3 容器并生效（未设置时默认 4；空值、0、负数或非正整数会报错并以非零退出）。`l3-serve` 在执行任何 Docker 命令之前检查它和 `L3_ADMIN`（至少 32 个字符），不合格时正在运行的实例不受影响。撤销使用独立的每凭据并发名额（默认 2），与普通操作名额互不挤占但同样有界；超限的撤销在 `/v1/revoke` 返回 HTTP 429 `busy_not_applied`，表示没有生效、请重试；其他超限请求返回 `agent_busy`（`/v1` 中为 HTTP 403 且 `detail=agent_busy`；`/mcp` 入口可能表现为 HTTP 403 `{"outcome":"denied"}`，见下文“HTTP 接口与 MCP 的拒绝表示”及 R-13）；撤销和停用不持有写锁等待注册库查询。取得写锁后以当前时间重新校验凭据与审批到期。
+同一非管理员凭据默认最多 4 个并发普通操作；可在启动 `l3-serve` 时设置正整数 `L3_AGENT_CONCURRENCY`，宿主设置的条件透传到 L3 容器并生效（未设置时默认 4；空值、0、负数或非正整数会报错并以非零退出）。`l3-serve` 在执行任何 Docker 命令之前检查它和 `L3_ADMIN`（至少 32 个可见 ASCII 字符，0x21 至 0x7E；中文、空格、制表符、CR、LF 一律拒绝，不裁剪、不改写），不合格时正在运行的实例不受影响。撤销使用独立的每凭据并发名额（默认 2），与普通操作名额互不挤占但同样有界；超限的撤销在 `/v1/revoke` 返回 HTTP 429 `busy_not_applied`，表示没有生效、请重试；其他超限请求返回 `agent_busy`（`/v1` 中为 HTTP 403 且 `detail=agent_busy`；`/mcp` 入口可能表现为 HTTP 403 `{"outcome":"denied"}`，见下文“HTTP 接口与 MCP 的拒绝表示”及 R-13）；撤销和停用不持有写锁等待注册库查询。取得写锁后以当前时间重新校验凭据与审批到期。
 
 撤销和停用使用统一的 10 秒操作预算：从凭据读取（HTTP 路径还包括鉴权中间件的凭据校验，二者共享同一截止时间）、本地复核到写事务提交共用同一截止时间，遇到 SQLite 锁/忙时退避重试；提交等待上限取剩余预算，不再是独立的 1 秒读/5 秒提交。确定性场景下，读事务占用 1.5 秒且有并发写入、或单个读事务占用 6 秒时，撤销和停用都能在预算内成功、提交后立即生效且无部分生效。SQLite 仍使用 `journal_mode=delete`，未切换 WAL。其他非撤销/停用写操作保留原有行为。
 
